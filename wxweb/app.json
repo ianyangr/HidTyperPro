@@ -1,0 +1,13 @@
+{
+  "pages": [
+    "pages/index/index"
+  ],
+  "window": {
+    "navigationStyle": "default",
+    "navigationBarTitleText": "无线文字输入终端",
+    "navigationBarBackgroundColor": "#f4f5f7",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f4f5f7"
+  },
+  "sitemapLocation": "sitemap.json"
+}

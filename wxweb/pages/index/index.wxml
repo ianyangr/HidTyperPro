@@ -1,0 +1,424 @@
+<view class="app {{dark ? 'dark' : ''}}" bindtap="closePopovers">
+  <!-- 顶部毛玻璃 Toast -->
+  <view class="toast {{toastShow ? 'show' : ''}} {{toastType}}">
+    <view class="toast-dot"></view>
+    <text>{{toastMsg}}</text>
+  </view>
+
+  <view class="shell">
+    <!-- 1. 极简顶部状态栏 -->
+    <view class="topbar">
+      <view class="status-cluster">
+        <view class="usb-pill {{bleConnected && usbReady ? 'ok' : (bleConnected ? 'ble' : '')}}" catchtap="openBleSheet">
+          <view class="usb-dot"></view>
+          <text>{{statusText}}</text>
+        </view>
+        <view class="led-chip {{capsLock ? 'on' : ''}}">CAPS</view>
+        <view class="led-chip {{numLock ? 'on' : ''}}">NUM</view>
+      </view>
+
+      <view class="top-actions">
+        <view class="ble-btn" catchtap="openBleSheet">
+          <text>{{bleConnected ? bleName : '连接蓝牙'}}</text>
+        </view>
+        <view class="theme-btn" catchtap="toggleTheme">
+          <text>{{dark ? '☀' : '☾'}}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- ==================== 视图 0：输入 ==================== -->
+    <view class="view {{tab === 0 ? 'active' : ''}}">
+      <view class="card canvas-card">
+        <textarea
+          class="canvas-editor"
+          value="{{text}}"
+          maxlength="60000"
+          cursor-spacing="24"
+          placeholder="输入或粘贴需要传输至目标电脑的文字..."
+          placeholder-class="editor-ph"
+          bindinput="onTextInput"
+          hidden="{{showBleSheet}}"
+        />
+        <view class="canvas-editor editor-ph" wx:if="{{showBleSheet}}">{{text || '选择蓝牙设备中...'}}</view>
+
+        <!-- 独立字数与耗时行 -->
+        <view class="editor-meta">
+          <text class="stat-text num">{{charCount}} 字 · 预计 {{etaText}}</text>
+          <text class="clear-btn" wx:if="{{charCount > 0}}" catchtap="clearText">清空</text>
+        </view>
+
+        <!-- 下拉选择与粘贴工具栏 -->
+        <view class="canvas-toolbar">
+          <view class="tool-left">
+            <view class="chip-anchor">
+              <view class="micro-chip {{openPop === 'mode' ? 'open' : ''}}" catchtap="togglePop" data-pop="mode">
+                <text>{{modeLabel}}</text>
+                <text class="caret">▾</text>
+              </view>
+              <view class="popover {{openPop === 'mode' ? 'open' : ''}}" catchtap="noop">
+                <view class="pop-item {{mode === 'word' ? 'active' : ''}}" bindtap="selectMode" data-val="word">
+                  <view class="pop-main">
+                    <text class="pop-name">极速模式 (Alt+X)</text>
+                    <text class="pop-desc">Word · 新版WPS · Win11记事本</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+                <view class="pop-item {{mode === 'win' ? 'active' : ''}}" bindtap="selectMode" data-val="win">
+                  <view class="pop-main">
+                    <text class="pop-name">通用兼容 (GBK)</text>
+                    <text class="pop-desc">Win7/10记事本 · Excel · 浏览器</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+                <view class="pop-item {{mode === 'ascii' ? 'active' : ''}}" bindtap="selectMode" data-val="ascii">
+                  <view class="pop-main">
+                    <text class="pop-name">纯英文直通</text>
+                    <text class="pop-desc">代码与标准 ASCII 字符</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+              </view>
+            </view>
+
+            <view class="chip-anchor">
+              <view class="micro-chip {{openPop === 'speed' ? 'open' : ''}}" catchtap="togglePop" data-pop="speed">
+                <text>{{speedLabel}}</text>
+                <text class="caret">▾</text>
+              </view>
+              <view class="popover sm {{openPop === 'speed' ? 'open' : ''}}" catchtap="noop">
+                <view class="pop-item {{speed === 0 ? 'active' : ''}}" bindtap="selectSpeed" data-val="0">
+                  <view class="pop-main">
+                    <text class="pop-name">极速</text>
+                    <text class="pop-desc">Win10 / Win11 适用</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+                <view class="pop-item {{speed === 1 ? 'active' : ''}}" bindtap="selectSpeed" data-val="1">
+                  <view class="pop-main">
+                    <text class="pop-name">标准</text>
+                    <text class="pop-desc">均衡流畅 · 推荐</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+                <view class="pop-item {{speed === 2 ? 'active' : ''}}" bindtap="selectSpeed" data-val="2">
+                  <view class="pop-main">
+                    <text class="pop-name">稳健</text>
+                    <text class="pop-desc">Win7 或低性能主机</text>
+                  </view>
+                  <text class="pop-check">✓</text>
+                </view>
+              </view>
+            </view>
+          </view>
+
+          <view class="micro-chip paste-chip" catchtap="pasteClipboard">
+            <text>粘贴</text>
+          </view>
+        </view>
+
+        <!-- 操作按钮与下方细线条进度区 -->
+        <view class="action-dock">
+          <view class="cta-row" wx:if="{{!morphActive}}">
+            <view class="btn-start" bindtap="startSend">
+              <text>开始</text>
+            </view>
+          </view>
+
+          <view class="ctrl-row" wx:if="{{morphActive}}">
+            <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
+              <text>{{paused ? '继续输入' : '暂停'}}</text>
+            </view>
+            <view class="ctrl-btn stop" hover-class="ctrl-hover" bindtap="stopSend">
+              <text>停止</text>
+            </view>
+          </view>
+
+          <view class="prog-panel" wx:if="{{morphActive}}">
+            <view class="prog-meta">
+              <text class="prog-snip">{{progSnip}}</text>
+              <text class="prog-pct num {{paused ? 'paused' : (progDone ? 'done' : '')}}">{{progressInt}}%</text>
+            </view>
+            <view class="thin-track">
+              <view
+                class="thin-fill {{paused ? 'paused' : (progDone ? 'done' : '')}}"
+                style="width: {{progressPct}}%;"
+              ></view>
+            </view>
+          </view>
+
+          <view class="hint-line" wx:if="{{!morphActive}}">{{hintText}}</view>
+        </view>
+      </view>
+    </view>
+
+<!-- ==================== 视图 1：文件 ==================== -->
+    <view class="view {{tab === 1 ? 'active' : ''}}">
+      <view class="card file-card">
+        <!-- 未选文件态 -->
+        <view class="upload-zone" hover-class="upload-zone-hover" wx:if="{{!fileName}}" bindtap="chooseWechatFile">
+          <view class="upload-icon"></view>
+          <text class="upload-title">从微信对话选择文件</text>
+          <text class="upload-sub">支持 .txt / .docx · 纯手机本地解析不上传云端</text>
+        </view>
+
+        <!-- 已选文件态：纯文件卡片展示 -->
+        <view wx:if="{{fileName}}">
+          <view class="file-box">
+            <view class="file-badge {{fileExt === 'DOCX' ? 'docx' : ''}}">{{fileExt}}</view>
+            <view class="file-info">
+              <text class="file-name">{{fileName}}</text>
+              <text class="file-sub num">{{fileSizeText}} · {{fileCharCount}} 字 · 预计 {{fileEtaText}}</text>
+            </view>
+            <view class="file-remove" hover-class="ctrl-hover" catchtap="clearFile">✕</view>
+          </view>
+
+          <view class="file-warn" wx:if="{{fileCharCount > 15000}}">
+            当前文档超过 1.5 万字，输入时间较长，输入期间屏幕将自动保持常亮。
+          </view>
+
+          <!-- 模式、速度与重选工具栏 -->
+          <view class="canvas-toolbar file-toolbar">
+            <view class="tool-left">
+              <view class="chip-anchor">
+                <view class="micro-chip {{openPop === 'fileMode' ? 'open' : ''}}" catchtap="togglePop" data-pop="fileMode">
+                  <text>{{modeLabel}}</text>
+                  <text class="caret">▾</text>
+                </view>
+                <view class="popover {{openPop === 'fileMode' ? 'open' : ''}}" catchtap="noop">
+                  <view class="pop-item {{mode === 'word' ? 'active' : ''}}" bindtap="selectMode" data-val="word">
+                    <view class="pop-main">
+                      <text class="pop-name">极速模式 (Alt+X)</text>
+                      <text class="pop-desc">Word · 新版WPS · Win11记事本</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                  <view class="pop-item {{mode === 'win' ? 'active' : ''}}" bindtap="selectMode" data-val="win">
+                    <view class="pop-main">
+                      <text class="pop-name">通用兼容 (GBK)</text>
+                      <text class="pop-desc">Win7/10记事本 · Excel · 浏览器</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                  <view class="pop-item {{mode === 'ascii' ? 'active' : ''}}" bindtap="selectMode" data-val="ascii">
+                    <view class="pop-main">
+                      <text class="pop-name">纯英文直通</text>
+                      <text class="pop-desc">代码与标准 ASCII 字符</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                </view>
+              </view>
+
+              <view class="chip-anchor">
+                <view class="micro-chip {{openPop === 'fileSpeed' ? 'open' : ''}}" catchtap="togglePop" data-pop="fileSpeed">
+                  <text>{{speedLabel}}</text>
+                  <text class="caret">▾</text>
+                </view>
+                <view class="popover sm {{openPop === 'fileSpeed' ? 'open' : ''}}" catchtap="noop">
+                  <view class="pop-item {{speed === 0 ? 'active' : ''}}" bindtap="selectSpeed" data-val="0">
+                    <view class="pop-main">
+                      <text class="pop-name">极速</text>
+                      <text class="pop-desc">Win10 / Win11 适用</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                  <view class="pop-item {{speed === 1 ? 'active' : ''}}" bindtap="selectSpeed" data-val="1">
+                    <view class="pop-main">
+                      <text class="pop-name">标准</text>
+                      <text class="pop-desc">均衡流畅 · 推荐</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                  <view class="pop-item {{speed === 2 ? 'active' : ''}}" bindtap="selectSpeed" data-val="2">
+                    <view class="pop-main">
+                      <text class="pop-name">稳健</text>
+                      <text class="pop-desc">Win7 或低性能主机</text>
+                    </view>
+                    <text class="pop-check">✓</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <view class="micro-chip paste-chip" catchtap="chooseWechatFile">
+              <text>重选</text>
+            </view>
+          </view>
+
+          <!-- 操作按钮与下方细线条进度区 -->
+          <view class="action-dock">
+            <view class="cta-row" wx:if="{{!morphActive}}">
+              <view class="btn-start" bindtap="startFileSend">
+                <text>开始</text>
+              </view>
+            </view>
+
+            <view class="ctrl-row" wx:if="{{morphActive}}">
+              <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
+                <text>{{paused ? '继续输入' : '暂停'}}</text>
+              </view>
+              <view class="ctrl-btn stop" hover-class="ctrl-hover" bindtap="stopSend">
+                <text>停止</text>
+              </view>
+            </view>
+
+            <view class="prog-panel" wx:if="{{morphActive}}">
+              <view class="prog-meta">
+                <text class="prog-snip">{{progSnip}}</text>
+                <text class="prog-pct num {{paused ? 'paused' : (progDone ? 'done' : '')}}">{{progressInt}}%</text>
+              </view>
+              <view class="thin-track">
+                <view
+                  class="thin-fill {{paused ? 'paused' : (progDone ? 'done' : '')}}"
+                  style="width: {{progressPct}}%;"
+                ></view>
+              </view>
+            </view>
+
+            <view class="hint-line" wx:if="{{!morphActive}}">{{hintText}}</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="card file-tips-card" wx:if="{{!fileName}}">
+        <view class="card-hd" style="margin-bottom: 8px;">
+          <text class="card-title">使用说明</text>
+        </view>
+        <view class="tip-item">1. 先将 .txt / .docx 文档发给微信「文件传输助手」或任意对话。</view>
+        <view class="tip-item">2. 点击上方区域选择文件，小程序将在手机本地直接提取正文。</view>
+        <view class="tip-item">3. 将电脑光标点入目标文档，点击「开始」即可自动输入全文。</view>
+      </view>
+    </view>
+
+    <!-- ==================== 视图 2：设置 ==================== -->
+    <view class="view {{tab === 2 ? 'active' : ''}}">
+      <view class="card">
+        <view class="card-hd">
+          <text class="card-title">终端偏好</text>
+          <text class="card-sub">保存后写入设备 NVS</text>
+        </view>
+
+        <view class="field">
+          <text class="field-lbl">默认输入引擎</text>
+          <view class="slide-seg">
+            <view class="slide-thumb" style="transform: translateX({{cfgModeIdx * 100}}%);"></view>
+            <view class="slide-opt {{cfgMode === 'word' ? 'active' : ''}}" bindtap="setCfgMode" data-val="word" data-idx="0">极速 Alt+X</view>
+            <view class="slide-opt {{cfgMode === 'win' ? 'active' : ''}}" bindtap="setCfgMode" data-val="win" data-idx="1">通用 GBK</view>
+            <view class="slide-opt {{cfgMode === 'ascii' ? 'active' : ''}}" bindtap="setCfgMode" data-val="ascii" data-idx="2">纯英文</view>
+          </view>
+        </view>
+
+        <view class="field">
+          <text class="field-lbl">无线发射功率</text>
+          <view class="slide-seg">
+            <view class="slide-thumb" style="transform: translateX({{cfgTx * 100}}%);"></view>
+            <view class="slide-opt {{cfgTx === 0 ? 'active' : ''}}" bindtap="setCfgTx" data-val="0">2 dBm</view>
+            <view class="slide-opt {{cfgTx === 1 ? 'active' : ''}}" bindtap="setCfgTx" data-val="1">5 dBm</view>
+            <view class="slide-opt {{cfgTx === 2 ? 'active' : ''}}" bindtap="setCfgTx" data-val="2">11 dBm</view>
+          </view>
+          <view class="field-hint">{{txHint}}</view>
+        </view>
+
+        <view class="field">
+          <text class="field-lbl">修改维护热点 Wi-Fi 密码</text>
+          <view class="pwd-box">
+            <input
+              class="pwd-inp"
+              password="{{!showPwd}}"
+              value="{{cfgPass}}"
+              placeholder="留空则保持不变（至少 8 位）"
+              bindinput="onPassInput"
+            />
+            <view class="eye-toggle" hover-class="eye-toggle-hover" bindtap="togglePwd">
+              <view class="eye-icon {{showPwd ? 'off' : ''}}"></view>
+            </view>
+          </view>
+        </view>
+
+        <view class="btn-soft-full" style="margin-top: 18px;" bindtap="saveCfg">保存设置</view>
+        <view class="btn-soft-full" style="margin-top: 10px;" bindtap="testEnvironment">1 秒输入环境自检</view>
+      </view>
+
+      <view class="card">
+        <view class="card-hd">
+          <text class="card-title">设备与固件信息</text>
+          <text class="ver-pill num">{{fwVer}}</text>
+        </view>
+        <view class="info-row">
+          <text class="info-k">当前设备</text>
+          <text class="info-v">{{bleConnected ? bleName : '未连接'}}</text>
+        </view>
+        <view class="info-row">
+          <text class="info-k">设备 S/N</text>
+          <text class="info-v num" selectable="{{true}}">{{serialNumber || '-'}}</text>
+        </view>
+        <view class="info-row">
+          <text class="info-k">协商 MTU</text>
+          <text class="info-v num">{{bleConnected ? mtu + ' B' : '-'}}</text>
+        </view>
+        <view class="info-row">
+          <text class="info-k">离线 GBK 表</text>
+          <text class="info-v">{{gbkReady ? '已加载' : '未内置（按需生成 utils/gbk.js）'}}</text>
+        </view>
+        <view class="field-hint">提示：BLE 模式支持手机全程不断网输入；如需无线 OTA 升级固件，请连接设备 Wi-Fi 热点访问 http://192.168.4.1。</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 底部悬浮毛玻璃胶囊导航栏（3 栏：输入 / 文件 / 设置） -->
+  <view class="dock-wrap">
+    <view class="glass-nav">
+      <view class="nav-slider" style="transform: translateX({{tab * 100}}%);"></view>
+      <view class="nav-tab {{tab === 0 ? 'active' : ''}}" bindtap="swTab" data-idx="0">
+        <text class="nav-ico">✎</text>
+        <text class="nav-txt">输入</text>
+      </view>
+      <view class="nav-tab {{tab === 1 ? 'active' : ''}}" bindtap="swTab" data-idx="1">
+        <text class="nav-ico">▤</text>
+        <text class="nav-txt">文件</text>
+      </view>
+      <view class="nav-tab {{tab === 2 ? 'active' : ''}}" bindtap="swTab" data-idx="2">
+        <text class="nav-ico">⚙</text>
+        <text class="nav-txt">设置</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 底部蓝牙连接抽屉 -->
+  <view class="drawer-mask {{showBleSheet ? 'open' : ''}}" catchtap="closeBleSheet"></view>
+  <view class="ble-drawer {{showBleSheet ? 'open' : ''}}" catchtap="noop">
+    <view class="drawer-hd">
+      <text class="drawer-title">蓝牙设备 (BLE)</text>
+      <view class="drawer-ops" wx:if="{{!pairingName}}">
+        <text class="text-btn" bindtap="toggleShowAll">{{showAllBle ? '仅看 AirKey' : '显示全部'}}</text>
+        <text class="text-btn" bindtap="startBleScan">{{scanning ? '扫描中...' : '重新扫描'}}</text>
+      </view>
+    </view>
+
+    <view class="ble-connected-bar" wx:if="{{bleConnected}}">
+      <text class="ble-conn-txt">已连接：{{bleName}}</text>
+      <text class="ble-disc-btn" bindtap="disconnectBle">断开</text>
+    </view>
+
+    <view wx:if="{{pairingName}}">
+      <view class="ble-item-name">{{pairingName}}</view>
+      <view class="ble-pairing-hint">
+        {{pairingSeconds ? '请在 ' + pairingSeconds + ' 秒内短按并松开板子的 BOOT 键。等待确认时，板子会闪紫灯。' : '正在建立蓝牙连接。如手机弹出系统配对提示，请先确认。'}}
+      </view>
+      <text class="text-btn" bindtap="closeBleSheet">取消连接</text>
+    </view>
+    <scroll-view wx:else class="ble-list" scroll-y="true">
+      <view class="ble-item" wx:for="{{bleDevices}}" wx:key="deviceId" bindtap="connectBleDevice" data-id="{{item.deviceId}}" data-name="{{item.name}}">
+        <view class="ble-item-main">
+          <text class="ble-item-name">{{item.name}}</text>
+          <text class="ble-item-id">{{item.deviceId}}</text>
+        </view>
+        <text class="ble-rssi num">{{item.rssi}} dBm</text>
+      </view>
+      <view class="empty-tip" wx:if="{{bleDevices.length === 0}}">
+        {{scanning ? '正在搜索附近的 AirKey 设备...' : '未发现设备，请确保硬件已通电并开启手机蓝牙'}}
+      </view>
+    </scroll-view>
+  </view>
+</view>

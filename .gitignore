@@ -1,0 +1,5 @@
+/wxweb/project.private.config.json
+/ota_public_key.h
+/build/
+*.signed.bin
+*.pem
