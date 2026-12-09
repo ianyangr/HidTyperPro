@@ -98,7 +98,7 @@ exports.main = async (event) => {
     return { code: 0, data: { devices, adConfig } };
   }
 
-// 2. 绑定设备（1 台设备仅允许归属 1 个微信，兼容 _id 或 sn 字段匹配）
+  // 2. 绑定设备（1 台设备仅允许归属 1 个微信，兼容 _id 或 sn 字段匹配）
   if (action === 'bind') {
     const sn = String(event.sn || '').trim().toUpperCase();
     if (!SN_RE.test(sn)) return { code: 400, msg: '无效的设备序列号' };
@@ -162,38 +162,38 @@ exports.main = async (event) => {
   }
 
   // 3. 解绑设备（滚动 15 天冷却；保留 epoch 不清零，供新主人绑定时严格递增吊销旧主）
-    if (action === 'unbind') {
-      const sn = String(event.sn || '').trim().toUpperCase();
-      let dev;
-      try {
-        dev = await findDeviceBySn(sn);
-      } catch (err) {
-        console.error('解绑查询 devices 集合异常:', err);
-        return { code: 500, msg: '云数据库读取失败，请稍后重试' };
-      }
-
-      if (!dev) return { code: 404, msg: '设备不存在' };
-      if (dev.owner_openid !== OPENID) return { code: 403, msg: '无权解绑此设备' };
-
-      const now = Date.now();
-      if (dev.last_unbind_at && (now - dev.last_unbind_at) < COOLDOWN_MS) {
-        const remainDays = Math.ceil((COOLDOWN_MS - (now - dev.last_unbind_at)) / (24 * 3600 * 1000));
-        return { code: 429, msg: `每 ${COOLDOWN_DAYS} 天仅可解绑一次，还需等待 ${remainDays} 天` };
-      }
-
-      const upd = await db.collection('devices')
-        .where({ _id: dev._id, owner_openid: OPENID })
-        .update({ data: { owner_openid: '', last_unbind_at: now } });
-
-      if (!upd.stats || upd.stats.updated !== 1) {
-        return { code: 409, msg: '设备状态已变化，请刷新后重试' };
-      }
-
-      const realSn = String(dev.sn || dev._id).trim().toUpperCase();
-      await logBindingChange({ sn: realSn, openid: OPENID, action: 'unbind', epoch: dev.epoch || 0, created_at: now });
-
-      return { code: 0, msg: '解绑成功，其他微信现可绑定该设备' };
+  if (action === 'unbind') {
+    const sn = String(event.sn || '').trim().toUpperCase();
+    let dev;
+    try {
+      dev = await findDeviceBySn(sn);
+    } catch (err) {
+      console.error('解绑查询 devices 集合异常:', err);
+      return { code: 500, msg: '云数据库读取失败，请稍后重试' };
     }
+
+    if (!dev) return { code: 404, msg: '设备不存在' };
+    if (dev.owner_openid !== OPENID) return { code: 403, msg: '无权解绑此设备' };
+
+    const now = Date.now();
+    if (dev.last_unbind_at && (now - dev.last_unbind_at) < COOLDOWN_MS) {
+      const remainDays = Math.ceil((COOLDOWN_MS - (now - dev.last_unbind_at)) / (24 * 3600 * 1000));
+      return { code: 429, msg: `每 ${COOLDOWN_DAYS} 天仅可解绑一次，还需等待 ${remainDays} 天` };
+    }
+
+    const upd = await db.collection('devices')
+      .where({ _id: dev._id, owner_openid: OPENID })
+      .update({ data: { owner_openid: '', last_unbind_at: now } });
+
+    if (!upd.stats || upd.stats.updated !== 1) {
+      return { code: 409, msg: '设备状态已变化，请刷新后重试' };
+    }
+
+    const realSn = String(dev.sn || dev._id).trim().toUpperCase();
+    await logBindingChange({ sn: realSn, openid: OPENID, action: 'unbind', epoch: dev.epoch || 0, created_at: now });
+
+    return { code: 0, msg: '解绑成功，其他微信现可绑定该设备' };
+  }
 
   // 4. 按天去重活跃上报（支撑自定义 DAU / MAU 统计）
   if (action === 'heartbeat') {

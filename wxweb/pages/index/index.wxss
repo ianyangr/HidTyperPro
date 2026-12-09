@@ -183,7 +183,6 @@
   margin-bottom: 14px;
 }
 .card-title { font-size: 15.5px; font-weight: 600; color: var(--txt); }
-.card-sub { font-size: 12px; color: var(--muted); }
 
 /* 输入画布 */
 .canvas-card { padding: 18px 18px 16px; position: relative; }
@@ -497,13 +496,6 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.file-tips-card { padding: 16px 18px; }
-.tip-item {
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--sub);
-  margin-top: 4px;
-}
 
 /* 设置页 */
 .field { margin-bottom: 18px; }
@@ -728,6 +720,9 @@
 .ble-conn-txt { font-size: 13px; font-weight: 600; color: var(--grn); }
 .ble-disc-btn { font-size: 12.5px; font-weight: 600; color: var(--red); padding: 2px 8px; }
 .ble-pairing-hint { margin: 0 0 12px; color: var(--sub); font-size: 12px; line-height: 1.5; }
+.ble-pairing-action { color: var(--txt); font-weight: 600; }
+.hint-line.hint-error,
+.ble-pairing-hint.hint-error { color: var(--red); }
 .ble-list { max-height: 260px; }
 .ble-item {
   display: flex;

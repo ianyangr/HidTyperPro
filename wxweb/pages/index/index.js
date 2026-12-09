@@ -19,7 +19,7 @@ const STOP_REASONS = {
   lock_restore_timeout: '文字已输入，电脑未确认恢复锁定键，请检查键盘状态',
   invalid_chunk: '设备拒绝了无效的输入分片',
   usb_not_ready: '未检测到电脑 USB 连接',
-  led_not_synced: '请在电脑键盘上切换一次 NumLock 刷新状态，再试 GBK 模式',
+  led_not_synced: '请在电脑键盘上按一次 NumLock，再试 GBK 模式',
   busy: '设备正在恢复上一次输入，请稍后重试'
 };
 
@@ -27,9 +27,9 @@ const MODE_LABELS = { word: '极速模式', win: 'GBK 通用', ascii: '纯英文
 const SPEED_LABELS = { 0: '极速模式', 1: '标准速度', 2: '稳健速度' };
 const MODE_INDEX = { word: 0, win: 1, ascii: 2 };
 const MODE_HINTS = {
-  word:  '适用 Word / 新版WPS / Win11记事本，请将电脑切至英文输入状态',
-  win:   '适用 Win7/10记事本 / Excel / 浏览器，请切中文输入法「英」状态（勿选 ENG）',
-  ascii: '纯英文直通，请确保目标电脑关闭中文输入法'
+  word: '切到英文输入，将电脑光标放到目标位置',
+  win: '切到中文输入法的「英」状态（勿选 ENG），再定位光标',
+  ascii: '关闭电脑中文输入法，再定位光标'
 };
 const TX_HINTS = [
   '工位 1–2 米覆盖（推荐），低功耗且更私密',
@@ -75,6 +75,7 @@ Page({
     fileEtaText: '0秒',
 
     // 细线条进度条与运行态
+    sendFeedback: {},
     morphActive: false,
     running: false,
     paused: false,
@@ -99,6 +100,7 @@ Page({
     scanning: false,
     showAllBle: false,
     bleDevices: [],
+    bleError: '',
     pairingStatus: '',
 
     // 云绑定设备列表 & 流量主广告预留
@@ -136,7 +138,7 @@ Page({
     this.autoReconnect = true;
     ble.onMessage = msg => this.handleDeviceMessage(msg);
     ble.onDisconnect = () => {
-      this.connectionLost('蓝牙连接已断开');
+      this.connectionLost(this.data.running ? '蓝牙已断开，输入已停止' : '蓝牙连接已断开');
       if (this.visible && !this.data.showBleSheet) this.reconnectRecent();
     };
 
@@ -195,6 +197,7 @@ Page({
   },
 
   connectionLost(message) {
+    const wasRunning = this.data.running;
     clearTimeout(this.stateTimer);
     this.resetTyping();
     this.setData({
@@ -206,7 +209,11 @@ Page({
       numLock: false,
       statusText: '未连蓝牙'
     });
-    if (message) this.showToast(message, 'err');
+    if (wasRunning) {
+      this.showSendFeedback(this.typingSource, message || '蓝牙已断开，输入已停止');
+    } else if (message) {
+      this.showToast(message, 'err');
+    }
   },
 
   noop() {},
@@ -256,10 +263,11 @@ Page({
   selectMode(e) {
     const mode = e.currentTarget.dataset.val;
     if (mode === 'win' && !encoder.hasGbkTable()) {
-      this.showToast('请先生成 utils/gbk.js 以启用 GBK 模式', 'err');
+      this.showToast('当前版本未提供 GBK 模式', 'err');
       this.setData({ openPop: '' });
       return;
     }
+    this.clearSendFeedback(this.data.tab === 1 ? 'file' : 'input');
     this.setData({
       mode,
       modeLabel: MODE_LABELS[mode],
@@ -288,7 +296,7 @@ Page({
       this.autoReconnect = false;
       ble.disconnect();
     }
-    this.setData({ showBleSheet: false, scanning: false, pairingName: '', pairingSeconds: 0 });
+    this.setData({ showBleSheet: false, scanning: false, pairingName: '', pairingSeconds: 0, bleError: '' });
   },
 
   toggleShowAll() {
@@ -306,7 +314,7 @@ Page({
   async startBleScan() {
     if (this.connecting) return;
     const token = this.scanToken = {};
-    this.setData({ scanning: true, bleDevices: [] });
+    this.setData({ scanning: true, bleDevices: [], bleError: '' });
     try {
       await ble.startScan(list => {
         if (this.scanToken === token) this.setData({ bleDevices: this.decorateBleList(list) });
@@ -329,7 +337,10 @@ Page({
     if (settings.bluetoothEnabled === false) {
       message = '请在手机控制中心或系统设置中打开蓝牙。';
       if (device.platform === 'android') openSettings = wx.openSystemBluetoothSetting;
-    } else if (authorizations.bluetoothAuthorized === 'denied' || /permission|auth deny/i.test(err && err.errMsg || '')) {
+    } else if (
+      authorizations.bluetoothAuthorized === 'denied' ||
+      /permission|auth deny/i.test(err && err.errMsg || '')
+    ) {
       message = device.platform === 'android' && androidVersion >= 12
         ? '请在系统设置中为微信允许「附近设备」权限。' : '请在系统设置中为微信允许蓝牙权限。';
       openSettings = wx.openAppAuthorizeSetting;
@@ -344,8 +355,11 @@ Page({
     }
     if (!message) {
       const timeout = Number(err && err.errCode) === 10012;
-      return this.showToast(timeout ? '蓝牙连接超时，请靠近设备重试'
-        : (err && err.message) || '蓝牙连接或扫描失败，请重试', 'err');
+      const errorText = timeout ? '蓝牙连接超时，请靠近设备重试'
+        : (err && err.message) || '蓝牙连接或扫描失败，请重试';
+      if (this.data.showBleSheet) this.setData({ bleError: errorText });
+      else this.showToast(errorText, 'err');
+      return;
     }
     wx.showModal({
       title: '蓝牙不可用', content: message, showCancel: !!openSettings,
@@ -376,7 +390,7 @@ Page({
     this.closeBleSheet();
     wx.showModal({
       title: '请先绑定设备',
-      content: content || '该设备尚未绑定到当前微信，请先前往「设置 → 我的设备」扫码或输入序列号绑定后再连接蓝牙。',
+      content: content || '扫码或输入设备序列号即可绑定。',
       confirmText: '去绑定',
       cancelText: '取消',
       success: res => {
@@ -393,11 +407,11 @@ Page({
       return;
     }
     if (!cloudAuth.getCachedDevices().length) {
-      this.promptBindFirst('当前微信尚未绑定任何设备，请先前往「设置 → 我的设备」绑定后再连接蓝牙。');
+      this.promptBindFirst();
       return;
     }
     if (/^AirKey-[A-Za-z0-9]{5}$/i.test(name) && !cloudAuth.findBoundByBleName(name)) {
-      this.promptBindFirst(`设备 ${name} 尚未绑定到当前微信，请先绑定后再连接蓝牙。`);
+      this.promptBindFirst(`${name} 尚未绑定到当前微信。`);
       return;
     }
     this.autoReconnect = false;
@@ -415,15 +429,16 @@ Page({
       this.setData({
         pairingName: name,
         pairingSeconds: 0,
-        pairingStatus: '正在建立蓝牙加密连接…',
-        scanning: false
+        pairingStatus: '正在连接…如手机弹出配对提示，请确认。',
+        scanning: false,
+        bleError: ''
       });
     }
     try {
       const info = await ble.connect(id, {
         onAuthChallenge: async ({ sn, epoch, nonce }) => {
           if (this.closed || this.pairingCancelled) throw new Error('连接已取消');
-          if (manual) this.setData({ pairingStatus: '正在校验设备归属与离线密钥…' });
+          if (manual) this.setData({ pairingStatus: '正在验证设备…' });
           return cloudAuth.solveBleChallenge(sn, epoch, nonce);
         },
         onAwaitingBoot: seconds => {
@@ -434,7 +449,8 @@ Page({
             scanning: false,
             pairingName: name,
             pairingSeconds: seconds,
-            pairingStatus: ''
+            pairingStatus: '',
+            bleError: ''
           });
         }
       });
@@ -453,7 +469,6 @@ Page({
       cloudAuth.bootstrap().then(({ devices }) => {
         if (!this.closed) this.setData({ boundDevices: devices || [] });
       });
-      this.showToast('已连接 ' + name, 'ok');
     } catch (err) {
       if (!manual) this.autoReconnect = false;
       if (err && (err.authReason === 'revoked' || err.code === 'NOT_BOUND')) {
@@ -464,7 +479,7 @@ Page({
         });
       }
       if (err && err.code === 'NOT_BOUND' && !this.closed && !this.pairingCancelled) {
-        if (showError) this.promptBindFirst(err.message);
+        if (showError) this.promptBindFirst();
       } else if (showError && !this.closed && !this.pairingCancelled) {
         this.showBluetoothError(err);
       }
@@ -479,7 +494,6 @@ Page({
     wx.removeStorageSync(RECENT_KEY);
     await ble.disconnect();
     this.connectionLost();
-    this.showToast('已断开蓝牙');
   },
 
   syncState() {
@@ -509,6 +523,7 @@ Page({
       numLock: !!d.num,
       statusText: d.usb ? 'USB 就绪' : '未接电脑'
     };
+    if (d.usb && this.data.sendFeedback.type === 'usb') patch.sendFeedback = {};
     if (d.ver) patch.fwVer = 'v' + d.ver;
     if (this.connectedId && this.data.bleConnected && typeof d.ssid === 'string' &&
         d.ssid && d.ssid !== this.data.bleName) {
@@ -601,6 +616,14 @@ Page({
     });
   },
 
+  showSendFeedback(source, text, type = 'err') {
+    this.setData({ sendFeedback: { source, text, type } });
+  },
+
+  clearSendFeedback(source) {
+    if (this.data.sendFeedback.source === source) this.setData({ sendFeedback: {} });
+  },
+
   endTyping(reason) {
     this.resetTyping();
     if (reason === 'done') {
@@ -608,15 +631,18 @@ Page({
       this.setData({
         morphActive: true, progDone: true, progressPct: 100, progressInt: 100, progSnip: '输入完成'
       });
-      this.showToast(this.environmentTest ? '请检查电脑上的测试字符' : '文字输入完成', 'ok');
-      const wasEnvTest = this.environmentTest;
+      const wasEnvTest = this.typingSource === 'test';
+      if (wasEnvTest) this.showToast('请检查电脑上是否出现 abc123', 'ok');
+      else if (this.data.tab === 2 || (this.data.tab === 1 && !this.data.fileName)) {
+        this.showToast('输入完成', 'ok');
+      }
       this.resetTimer = setTimeout(() => {
         this.resetTyping();
         if (!wasEnvTest) adManager.maybeShowInterstitialAfterTask();
       }, 1600);
     } else {
       const message = STOP_REASONS[reason] || '设备已停止输入';
-      this.showToast(message, reason === 'user' ? '' : 'err');
+      this.showSendFeedback(this.typingSource, message, reason === 'user' ? '' : 'err');
     }
   },
 
@@ -642,10 +668,13 @@ Page({
   // ===== 输入页交互 =====
   onTextInput(e) {
     const text = e.detail.value;
-    try { fileParser.checkTextLimit(text); } catch (err) {
-      this.showToast(err.message, 'err');
+    try {
+      fileParser.checkTextLimit(text);
+    } catch (err) {
+      this.showSendFeedback('input', err.message);
       return this.data.text;
     }
+    this.clearSendFeedback('input');
     const len = Array.from(text).length;
     this.setData({
       text,
@@ -658,19 +687,24 @@ Page({
     wx.getClipboardData({
       success: res => {
         if (!res.data) return this.showToast('剪贴板为空');
-        try { fileParser.checkTextLimit(res.data); } catch (err) { return this.showToast(err.message, 'err'); }
+        try {
+          fileParser.checkTextLimit(res.data);
+        } catch (err) {
+          return this.showSendFeedback('input', err.message);
+        }
+        this.clearSendFeedback('input');
         const len = Array.from(res.data).length;
         this.setData({
           text: res.data,
           charCount: len,
           etaText: this.formatEta(len, this.data.speed)
         });
-        this.showToast('已粘贴剪贴板内容', 'ok');
       }
     });
   },
 
   clearText() {
+    this.clearSendFeedback('input');
     this.setData({ text: '', charCount: 0, etaText: '0秒' });
   },
 
@@ -685,6 +719,7 @@ Page({
       const parsed = await fileParser.pickAndParseFile();
       wx.hideLoading();
       this.fileText = parsed.text;
+      this.clearSendFeedback('file');
       const len = Array.from(parsed.text).length;
       this.setData({
         fileName: parsed.name,
@@ -693,27 +728,24 @@ Page({
         fileCharCount: len,
         fileEtaText: this.formatEta(len, this.data.speed)
       });
-      this.showToast('文件已就绪', 'ok');
     } catch (err) {
       wx.hideLoading();
       if (err && err.errMsg && err.errMsg.includes('cancel')) return;
-      if (err && err.message && err.message.includes('30,000')) {
-        wx.showModal({ title: '文档超出字数上限', content: err.message, showCancel: false });
-      } else {
-        this.showToast((err && err.message) || '文件解析失败', 'err');
-      }
+      this.showSendFeedback('file', (err && err.message) || '无法读取文件，请重选');
     }
   },
 
   clearFile() {
     if (this.data.running) return this.showToast('正在输入中，请先停止', 'err');
     this.fileText = '';
+    this.clearSendFeedback('file');
     this.setData({ fileName: '', fileExt: '', fileSizeText: '', fileCharCount: 0, fileEtaText: '0秒' });
   },
 
   loadFileToEditor() {
     const fileText = this.fileText;
     if (!fileText) return;
+    this.clearSendFeedback('input');
     const len = Array.from(fileText).length;
     this.setData({
       text: fileText,
@@ -722,7 +754,6 @@ Page({
       tab: 0,
       openPop: ''
     });
-    this.showToast('已载入编辑区', 'ok');
   },
 
   // ===== 平滑进度与公用发送引擎 =====
@@ -783,24 +814,26 @@ Page({
     }, 60);
   },
 
-  beginTyping(raw, environmentTest = false) {
+  beginTyping(raw, source) {
     if (this.data.running) return;
-    if (!this.data.bleConnected) {
-      this.openBleSheet();
-      return this.showToast('请先连接蓝牙设备', 'err');
-    }
     if (!raw || !raw.trim()) {
-      return this.showToast('没有可输入的文字内容');
+      return this.showSendFeedback(source, source === 'file' ? '文件没有可输入的文字' : '请先输入或粘贴文字');
     }
+    this.clearSendFeedback(source);
+    if (!this.data.bleConnected) return this.openBleSheet();
+    if (!this.data.usbReady) return this.showSendFeedback(source, '请将设备插入电脑', 'usb');
 
-    if (!this.data.usbReady) return this.showToast('请将设备插入电脑并等待 USB 就绪', 'err');
-    try { fileParser.checkTextLimit(raw); } catch (err) { return this.showToast(err.message, 'err'); }
-    if (environmentTest) raw = 'abc123';
+    try {
+      fileParser.checkTextLimit(raw);
+    } catch (err) {
+      return this.showSendFeedback(source, err.message);
+    }
+    const environmentTest = source === 'test';
     const mode = environmentTest ? 'ascii' : this.data.mode;
     const speed = environmentTest ? 0 : this.data.speed;
     const rawChunks = encoder.buildChunks(raw, mode, 50);
     if (!rawChunks.some(chunk => chunk.enc.length)) {
-      return this.showToast('所选输入模式无法输入这些字符', 'err');
+      return this.showSendFeedback(source, '当前模式无法输入这些字符，请切换输入模式');
     }
     const chars = Array.from(raw);
     let totalMs = 0;
@@ -820,7 +853,7 @@ Page({
     });
 
     this.job = (this.job % 0xffffffff) + 1;
-    this.environmentTest = environmentTest;
+    this.typingSource = source;
     this.pauseTarget = undefined;
     this.curIdx = 0;
     this.progVal = 0;
@@ -829,23 +862,24 @@ Page({
     this.setKeepScreen(true);
 
     this.setData({
+      sendFeedback: {},
       morphActive: true,
       running: true,
       paused: false,
       progDone: false,
       progressPct: 0,
       progressInt: 0,
-      progSnip: '连接设备准备输入...'
+      progSnip: '准备输入…'
     });
     this.track({ cmd: 'start', mode, speed }, 3000);
   },
 
   startSend() {
-    this.beginTyping(this.data.text);
+    this.beginTyping(this.data.text, 'input');
   },
 
   startFileSend() {
-    this.beginTyping(this.fileText);
+    this.beginTyping(this.fileText, 'file');
   },
 
   startAcknowledged() {
@@ -915,7 +949,7 @@ Page({
       this.chunkRemainMs = Math.max(200, this.chunkRemainMs - (Date.now() - this.chunkStartTs));
       this.clearRetry();
       this.stopProgTimer();
-      this.setData({ paused: true, progSnip: '已暂停 · 点击继续输入' });
+      this.setData({ paused: true, progSnip: '已暂停' });
     } else {
       const ck = this.chunks[this.curIdx];
       this.setData({ paused: false, progSnip: ck ? '正在输入：' + ck.preview : '继续输入中…' });
@@ -961,9 +995,9 @@ Page({
     if (this.data.running) return;
     wx.showModal({
       title: '输入环境自检',
-      content: '请在电脑打开空白文档，切换到英文输入状态并将光标放入文档。确认后设备将输入 abc123，请检查屏幕上的结果。',
+      content: '在电脑上打开空白文档，将光标放入文档并切到英文输入。测试将输入 abc123。',
       confirmText: '发送测试',
-      success: res => { if (res.confirm) this.beginTyping('abc123', true); }
+      success: res => { if (res.confirm) this.beginTyping('abc123', 'test'); }
     });
   },
 
@@ -1024,7 +1058,7 @@ Page({
     wx.showModal({
       title: '手动绑定设备',
       editable: true,
-      placeholderText: '请输入机身 16–18 位序列号 (S/N)',
+      placeholderText: '机身上的 16–18 位序列号',
       confirmText: '绑定',
       success: res => {
         if (!res.confirm) return;
@@ -1041,8 +1075,10 @@ Page({
       const res = await cloudAuth.bindDevice(sn);
       wx.hideLoading();
       if (res.code === 0) {
+        if (this.data.tab !== 2 || this.data.boundDevices.some(device => device.sn === sn)) {
+          this.showToast('设备已绑定', 'ok');
+        }
         this.setData({ boundDevices: cloudAuth.getCachedDevices() });
-        this.showToast(res.msg || '绑定成功，连接蓝牙按 BOOT 键激活', 'ok');
       } else {
         wx.showModal({ title: '无法绑定', content: res.msg || '绑定失败', showCancel: false });
       }
@@ -1053,13 +1089,11 @@ Page({
   },
 
   onUnbindTap(e) {
-    const { sn, can, days } = e.currentTarget.dataset;
-    if (!can) {
-      return this.showToast(`每 15 天仅可解绑一次，还需等待 ${days} 天`, 'err');
-    }
+    const { sn, can } = e.currentTarget.dataset;
+    if (!can) return;
     wx.showModal({
       title: '确认解绑设备',
-      content: `解绑 ${sn} 后，该设备可被其他微信绑定，且需满 15 天后才可再次解绑。确认继续吗？`,
+      content: `${sn} 解绑后可由其他微信绑定。\n该设备 15 天内不可再次解绑。`,
       confirmColor: '#e5484d',
       confirmText: '确认解绑',
       success: async res => {
@@ -1071,7 +1105,6 @@ Page({
           if (r.code === 0) {
             if (this.data.serialNumber === sn) await this.disconnectBle();
             this.setData({ boundDevices: cloudAuth.getCachedDevices() });
-            this.showToast('已解绑设备', 'ok');
           } else {
             wx.showModal({ title: '无法解绑', content: r.msg || '解绑失败', showCancel: false });
           }

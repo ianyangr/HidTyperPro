@@ -9,7 +9,10 @@
     <!-- 1. 极简顶部状态栏 -->
     <view class="topbar">
       <view class="status-cluster">
-        <view class="usb-pill {{bleConnected && usbReady ? 'ok' : (bleConnected ? 'ble' : '')}}" catchtap="openBleSheet">
+        <view
+          class="usb-pill {{bleConnected && usbReady ? 'ok' : (bleConnected ? 'ble' : '')}}"
+          catchtap="openBleSheet"
+        >
           <view class="usb-dot"></view>
           <text>{{statusText}}</text>
         </view>
@@ -35,7 +38,7 @@
           value="{{text}}"
           maxlength="60000"
           cursor-spacing="24"
-          placeholder="输入或粘贴需要传输至目标电脑的文字..."
+          placeholder="输入或粘贴文字"
           placeholder-class="editor-ph"
           bindinput="onTextInput"
           hidden="{{showBleSheet}}"
@@ -125,7 +128,7 @@
             </view>
           </view>
 
-          <view class="ctrl-row" wx:if="{{morphActive}}">
+          <view class="ctrl-row" wx:if="{{running}}">
             <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
               <text>{{paused ? '继续输入' : '暂停'}}</text>
             </view>
@@ -147,7 +150,11 @@
             </view>
           </view>
 
-          <view class="hint-line" wx:if="{{!morphActive}}">{{hintText}}</view>
+          <view
+            class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
+            wx:if="{{!morphActive && sendFeedback.source === 'input'}}"
+          >{{sendFeedback.text}}</view>
+          <view class="hint-line" wx:elif="{{!morphActive && usbReady && charCount > 0}}">{{hintText}}</view>
         </view>
       </view>
     </view>
@@ -158,9 +165,14 @@
         <!-- 未选文件态 -->
         <view class="upload-zone" hover-class="upload-zone-hover" wx:if="{{!fileName}}" bindtap="chooseWechatFile">
           <view class="upload-icon"></view>
-          <text class="upload-title">从微信对话选择文件</text>
-          <text class="upload-sub">支持 .txt / .docx · 纯手机本地解析不上传云端</text>
+          <text class="upload-title">从微信聊天选文件</text>
+          <text class="upload-sub">TXT / DOCX · 仅在手机本地读取</text>
         </view>
+        <view
+          class="hint-line hint-error"
+          wx:if="{{!fileName && sendFeedback.source === 'file'}}"
+        >{{sendFeedback.text}}</view>
+        <view class="hint-line" wx:elif="{{!fileName}}">文件还没发到微信？先发给「文件传输助手」</view>
 
         <!-- 已选文件态：纯文件卡片展示 -->
         <view wx:if="{{fileName}}">
@@ -174,14 +186,18 @@
           </view>
 
           <view class="file-warn" wx:if="{{fileCharCount > 15000}}">
-            当前文档超过 1.5 万字，输入时间较长，输入期间屏幕将自动保持常亮。
+            输入期间手机屏幕将保持常亮
           </view>
 
           <!-- 模式、速度与重选工具栏 -->
           <view class="canvas-toolbar file-toolbar">
             <view class="tool-left">
               <view class="chip-anchor">
-                <view class="micro-chip {{openPop === 'fileMode' ? 'open' : ''}}" catchtap="togglePop" data-pop="fileMode">
+                <view
+                  class="micro-chip {{openPop === 'fileMode' ? 'open' : ''}}"
+                  catchtap="togglePop"
+                  data-pop="fileMode"
+                >
                   <text>{{modeLabel}}</text>
                   <text class="caret">▾</text>
                 </view>
@@ -211,7 +227,11 @@
               </view>
 
               <view class="chip-anchor">
-                <view class="micro-chip {{openPop === 'fileSpeed' ? 'open' : ''}}" catchtap="togglePop" data-pop="fileSpeed">
+                <view
+                  class="micro-chip {{openPop === 'fileSpeed' ? 'open' : ''}}"
+                  catchtap="togglePop"
+                  data-pop="fileSpeed"
+                >
                   <text>{{speedLabel}}</text>
                   <text class="caret">▾</text>
                 </view>
@@ -254,7 +274,7 @@
               </view>
             </view>
 
-            <view class="ctrl-row" wx:if="{{morphActive}}">
+            <view class="ctrl-row" wx:if="{{running}}">
               <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
                 <text>{{paused ? '继续输入' : '暂停'}}</text>
               </view>
@@ -276,18 +296,13 @@
               </view>
             </view>
 
-            <view class="hint-line" wx:if="{{!morphActive}}">{{hintText}}</view>
+            <view
+              class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
+              wx:if="{{!morphActive && sendFeedback.source === 'file'}}"
+            >{{sendFeedback.text}}</view>
+            <view class="hint-line" wx:elif="{{!morphActive && usbReady}}">{{hintText}}</view>
           </view>
         </view>
-      </view>
-
-      <view class="card file-tips-card" wx:if="{{!fileName}}">
-        <view class="card-hd" style="margin-bottom: 8px;">
-          <text class="card-title">使用说明</text>
-        </view>
-        <view class="tip-item">1. 先将 .txt / .docx 文档发给微信「文件传输助手」或任意对话。</view>
-        <view class="tip-item">2. 点击上方区域选择文件，小程序将在手机本地直接提取正文。</view>
-        <view class="tip-item">3. 将电脑光标点入目标文档，点击「开始」即可自动输入全文。</view>
       </view>
     </view>
 
@@ -295,17 +310,31 @@
     <view class="view {{tab === 2 ? 'active' : ''}}">
       <view class="card">
         <view class="card-hd">
-          <text class="card-title">终端偏好</text>
-          <text class="card-sub">保存后写入设备 NVS</text>
+          <text class="card-title">设备设置</text>
         </view>
 
         <view class="field">
-          <text class="field-lbl">默认输入引擎</text>
+          <text class="field-lbl">默认输入模式</text>
           <view class="slide-seg">
             <view class="slide-thumb" style="transform: translateX({{cfgModeIdx * 100}}%);"></view>
-            <view class="slide-opt {{cfgMode === 'word' ? 'active' : ''}}" bindtap="setCfgMode" data-val="word" data-idx="0">极速 Alt+X</view>
-            <view class="slide-opt {{cfgMode === 'win' ? 'active' : ''}}" bindtap="setCfgMode" data-val="win" data-idx="1">通用 GBK</view>
-            <view class="slide-opt {{cfgMode === 'ascii' ? 'active' : ''}}" bindtap="setCfgMode" data-val="ascii" data-idx="2">纯英文</view>
+            <view
+              class="slide-opt {{cfgMode === 'word' ? 'active' : ''}}"
+              bindtap="setCfgMode"
+              data-val="word"
+              data-idx="0"
+            >极速 Alt+X</view>
+            <view
+              class="slide-opt {{cfgMode === 'win' ? 'active' : ''}}"
+              bindtap="setCfgMode"
+              data-val="win"
+              data-idx="1"
+            >通用 GBK</view>
+            <view
+              class="slide-opt {{cfgMode === 'ascii' ? 'active' : ''}}"
+              bindtap="setCfgMode"
+              data-val="ascii"
+              data-idx="2"
+            >纯英文</view>
           </view>
         </view>
 
@@ -337,7 +366,11 @@
         </view>
 
         <view class="btn-soft-full" style="margin-top: 18px;" bindtap="saveCfg">保存设置</view>
-        <view class="btn-soft-full" style="margin-top: 10px;" bindtap="testEnvironment">1 秒输入环境自检</view>
+        <view class="btn-soft-full" style="margin-top: 10px;" bindtap="testEnvironment">输入环境自检</view>
+        <view
+          class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
+          wx:if="{{sendFeedback.source === 'test'}}"
+        >{{sendFeedback.text}}</view>
       </view>
 
       <view class="card">
@@ -350,7 +383,7 @@
           <text class="info-v">{{bleConnected ? bleName : '未连接'}}</text>
         </view>
         <view class="info-row">
-          <text class="info-k">设备 S/N</text>
+          <text class="info-k">设备序列号</text>
           <text class="info-v num" selectable="{{true}}">{{serialNumber || '-'}}</text>
         </view>
         <view class="info-row">
@@ -358,10 +391,10 @@
           <text class="info-v num">{{bleConnected ? mtu + ' B' : '-'}}</text>
         </view>
         <view class="info-row">
-          <text class="info-k">离线 GBK 表</text>
-          <text class="info-v">{{gbkReady ? '已加载' : '未内置（按需生成 utils/gbk.js）'}}</text>
+          <text class="info-k">GBK 模式</text>
+          <text class="info-v">{{gbkReady ? '可用' : '当前版本未提供'}}</text>
         </view>
-        <view class="field-hint">提示：BLE 模式支持手机全程不断网输入；如需无线 OTA 升级固件，请连接设备 Wi-Fi 热点访问 http://192.168.4.1。</view>
+        <view class="field-hint">升级固件时，连接设备热点后访问 http://192.168.4.1。</view>
       </view>
 
       <!-- 我的绑定设备（1 微信可绑多台，单台仅归属 1 人 + 15 天冷却解绑） -->
@@ -369,25 +402,24 @@
         <view class="card-hd">
           <text class="card-title">我的设备</text>
           <view class="drawer-ops">
-            <text class="text-btn" bindtap="manualBindDevice">输码</text>
+            <text class="text-btn" bindtap="manualBindDevice">手动绑定</text>
             <text class="text-btn" bindtap="scanBindDevice">扫码绑定</text>
           </view>
         </view>
         <view class="bound-item" wx:for="{{boundDevices}}" wx:key="sn">
           <view class="bound-main">
             <text class="bound-sn num">{{item.sn}}</text>
-            <text class="bound-sub num">蓝牙尾号 {{item.bleSuffix}} · 代数 v{{item.epoch}}</text>
+            <text class="bound-sub num">蓝牙尾号 {{item.bleSuffix}}</text>
           </view>
           <text
             class="bound-act {{item.canUnbind ? 'danger' : 'muted'}}"
             bindtap="onUnbindTap"
             data-sn="{{item.sn}}"
             data-can="{{item.canUnbind}}"
-            data-days="{{item.unbindRemainDays}}"
           >{{item.canUnbind ? '解绑' : (item.unbindRemainDays + '天后可解绑')}}</text>
         </view>
         <view class="empty-tip compact" wx:if="{{boundDevices.length === 0}}">
-          暂无已绑定设备，请先扫码或输入序列号绑定，绑定后方可连接蓝牙
+          扫码或输入序列号绑定设备
         </view>
       </view>
 
@@ -421,10 +453,10 @@
   <view class="drawer-mask {{showBleSheet ? 'open' : ''}}" catchtap="closeBleSheet"></view>
   <view class="ble-drawer {{showBleSheet ? 'open' : ''}}" catchtap="noop">
     <view class="drawer-hd">
-      <text class="drawer-title">蓝牙设备 (BLE)</text>
+      <text class="drawer-title">蓝牙设备</text>
       <view class="drawer-ops" wx:if="{{!pairingName}}">
         <text class="text-btn" bindtap="toggleShowAll">{{showAllBle ? '仅看 AirKey' : '显示全部'}}</text>
-        <text class="text-btn" bindtap="startBleScan">{{scanning ? '扫描中...' : '重新扫描'}}</text>
+        <text class="text-btn" bindtap="startBleScan">重新扫描</text>
       </view>
     </view>
 
@@ -435,25 +467,37 @@
 
     <view wx:if="{{pairingName}}">
       <view class="ble-item-name">{{pairingName}}</view>
-      <view class="ble-pairing-hint">
-        {{pairingSeconds ? '首次绑定或换绑确认：请在 ' + pairingSeconds + ' 秒内短按并松开板子的 BOOT 键（板子闪紫灯）。' : (pairingStatus || '正在建立蓝牙连接。如手机弹出系统配对提示，请先确认。')}}
+      <view class="ble-pairing-hint" wx:if="{{pairingSeconds}}">
+        <view class="ble-pairing-action">请在 {{pairingSeconds}} 秒内短按并松开 BOOT 键</view>
+        <view>设备正在闪紫灯</view>
       </view>
+      <view class="ble-pairing-hint" wx:else>{{pairingStatus}}</view>
       <text class="text-btn" bindtap="closeBleSheet">取消连接</text>
     </view>
-    <scroll-view wx:else class="ble-list" scroll-y="true">
-      <view class="ble-item" wx:for="{{bleDevices}}" wx:key="deviceId" bindtap="connectBleDevice" data-id="{{item.deviceId}}" data-name="{{item.name}}">
-        <view class="ble-item-main">
-          <view class="ble-name-row">
-            <text class="ble-item-name">{{item.name}}</text>
-            <text class="ble-tag {{item.bound ? 'bound' : ''}}">{{item.bound ? '已绑定' : '未绑定'}}</text>
+    <block wx:else>
+      <view class="ble-pairing-hint hint-error" wx:if="{{bleError}}">{{bleError}}</view>
+      <scroll-view class="ble-list" scroll-y="true">
+        <view
+          class="ble-item"
+          wx:for="{{bleDevices}}"
+          wx:key="deviceId"
+          bindtap="connectBleDevice"
+          data-id="{{item.deviceId}}"
+          data-name="{{item.name}}"
+        >
+          <view class="ble-item-main">
+            <view class="ble-name-row">
+              <text class="ble-item-name">{{item.name}}</text>
+              <text class="ble-tag {{item.bound ? 'bound' : ''}}">{{item.bound ? '已绑定' : '未绑定'}}</text>
+            </view>
+            <text class="ble-item-id">{{item.deviceId}}</text>
           </view>
-          <text class="ble-item-id">{{item.deviceId}}</text>
+          <text class="ble-rssi num">{{item.rssi}} dBm</text>
         </view>
-        <text class="ble-rssi num">{{item.rssi}} dBm</text>
-      </view>
-      <view class="empty-tip" wx:if="{{bleDevices.length === 0}}">
-        {{scanning ? '正在搜索附近的 AirKey 设备...' : '未发现设备，请确保硬件已通电并开启手机蓝牙'}}
-      </view>
-    </scroll-view>
+        <view class="empty-tip" wx:if="{{bleDevices.length === 0 && !bleError}}">
+          {{scanning ? '正在搜索设备…' : '未找到设备，请确认设备已通电、手机蓝牙已开启'}}
+        </view>
+      </scroll-view>
+    </block>
   </view>
 </view>
