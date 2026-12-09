@@ -2,12 +2,18 @@ const SVC_UUID = '6E400001-B5A3-F393-E0A9-E50E24DCCA9E';
 const RX_UUID = '6E400002-B5A3-F393-E0A9-E50E24DCCA9E';
 const TX_UUID = '6E400003-B5A3-F393-E0A9-E50E24DCCA9E';
 const LINK_TIMEOUT = 15000;
+const AUTH_TIMEOUT = 18000;
 const LIMIT = 1280;
 const HEADER = 4;
 const FINAL = 0x8000;
 
+const AUTH_FAIL_TEXT = {
+  revoked: '设备已换绑，当前微信授权已失效',
+  invalid: '设备密钥校验未通过，请确认绑定状态',
+  not_provisioned: '设备尚未写入出厂凭证'
+};
+
 function bytes(text) {
-  // Wire JSON is ASCII (Unicode is already escaped by the text encoder).
   return Uint8Array.from(text, ch => ch.charCodeAt(0));
 }
 
@@ -116,8 +122,10 @@ class BleClient {
     });
   }
 
-  async connect(deviceId, onAwaitingBoot) {
+  // hooks: { onAwaitingBoot(seconds), onAuthChallenge({ sn, epoch, nonce, ssid }) }
+  async connect(deviceId, hooks = {}) {
     if (this.connectAttempt) throw new Error('正在连接设备');
+    const cb = typeof hooks === 'function' ? { onAwaitingBoot: hooks } : (hooks || {});
     const attempt = { cancelled: false };
     this.connectAttempt = attempt;
     const checkAttempt = () => {
@@ -131,8 +139,11 @@ class BleClient {
       checkAttempt();
       await call('createBLEConnection', { deviceId, timeout: 8000 }, 8500);
       link = {
-        deviceId, mtu: 23, rx: new Uint8Array(LIMIT), onAwaitingBoot,
-        rxId: 0, rxLength: 0, lastRx: 0, frame: 0, queue: [], connected: false
+        deviceId, mtu: 23, rx: new Uint8Array(LIMIT),
+        onAwaitingBoot: cb.onAwaitingBoot,
+        onAuthChallenge: cb.onAuthChallenge,
+        rxId: 0, rxLength: 0, lastRx: 0, frame: 0, queue: [],
+        connected: false, handledNonce: '', sn: '', epoch: 0
       };
       this.connection = link;
       checkAttempt();
@@ -146,12 +157,13 @@ class BleClient {
       const chars = characteristics.characteristics || [];
       const rx = chars.find(item => item.uuid.toUpperCase() === RX_UUID && item.properties.write);
       const tx = chars.find(item => item.uuid.toUpperCase() === TX_UUID && item.properties.notify && item.properties.read);
-      if (!rx || !tx) throw new Error('此设备需要更新到支持 BOOT 键配对的固件');
+      if (!rx || !tx) throw new Error('此设备需要更新到支持鉴权配对的新版固件');
       link.rxIdGatt = rx.uuid;
+
       const approved = new Promise((resolve, reject) => {
         link.pairResolve = resolve;
         link.pairReject = reject;
-        link.pairTimer = setTimeout(() => reject(new Error('蓝牙配对初始化超时，请重试')), LINK_TIMEOUT);
+        link.pairTimer = setTimeout(() => reject(new Error('蓝牙安全握手超时，请重试')), LINK_TIMEOUT);
       });
       approved.catch(() => {});
       await call('notifyBLECharacteristicValueChange',
@@ -159,6 +171,7 @@ class BleClient {
       await approved;
       checkAttempt();
       if (this.connection !== link) throw new Error('蓝牙连接已断开');
+
       const system = wx.getDeviceInfo ? wx.getDeviceInfo() : wx.getSystemInfoSync();
       if (system.platform === 'android' && wx.setBLEMTU) {
         const negotiated = await call('setBLEMTU', { deviceId, mtu: 247 }, 900).catch(() => ({}));
@@ -170,7 +183,7 @@ class BleClient {
       }
       checkAttempt();
       if (this.connection !== link) throw new Error('蓝牙连接已断开');
-      return { mtu: link.mtu };
+      return { mtu: link.mtu, sn: link.sn, epoch: link.epoch };
     } catch (err) {
       if (this.connection && this.connection === link) await this.closeLink(link);
       throw err;
@@ -217,27 +230,57 @@ class BleClient {
     let message;
     try { message = JSON.parse(wire); } catch (_) { return; }
     if (!message || typeof message.type !== 'string') return;
+
     if (!link.connected) {
-      if (message.type === 'pair_wait' && !link.awaitingBoot &&
+      if (message.type === 'auth_challenge' && message.nonce && message.nonce !== link.handledNonce) {
+        link.handledNonce = message.nonce;
+        link.sn = message.sn || '';
+        clearTimeout(link.pairTimer);
+        link.pairTimer = setTimeout(() => link.pairReject(new Error('设备鉴权超时，请重试')), AUTH_TIMEOUT);
+        if (!link.onAuthChallenge) {
+          link.pairReject(new Error('未配置设备鉴权处理器'));
+          return;
+        }
+        Promise.resolve(link.onAuthChallenge(message))
+          .then(authPayload => {
+            if (this.connection !== link || link.connected) return;
+            return this.enqueue(link, JSON.stringify(authPayload));
+          })
+          .catch(err => {
+            if (this.connection === link && link.pairReject) {
+              link.pairReject(err instanceof Error ? err : new Error(String(err || '鉴权失败')));
+            }
+          });
+      } else if (message.type === 'pair_wait' && !link.awaitingBoot &&
           Number.isInteger(message.seconds) && message.seconds >= 1 && message.seconds <= 30) {
         link.awaitingBoot = true;
         clearTimeout(link.pairTimer);
         link.pairTimer = setTimeout(() => link.pairReject(new Error('BOOT 键确认超时，请重新连接')),
           message.seconds * 1000 + 500);
         if (link.onAwaitingBoot) link.onAwaitingBoot(message.seconds);
-      } else if (message.type === 'pair_ok' && link.awaitingBoot && link.pairResolve) {
+      } else if ((message.type === 'auth_ok' || message.type === 'pair_ok') && link.pairResolve) {
         link.connected = true;
+        if (message.sn) link.sn = message.sn;
+        if (message.epoch !== undefined) link.epoch = Number(message.epoch);
         clearTimeout(link.pairTimer);
         link.pairResolve();
+      } else if (message.type === 'auth_fail' && link.pairReject) {
+        clearTimeout(link.pairTimer);
+        const err = new Error(AUTH_FAIL_TEXT[message.reason] || '设备鉴权未通过');
+        err.authReason = message.reason;
+        link.pairReject(err);
       }
-    } else if (message.type !== 'pair_wait' && message.type !== 'pair_ok' && this.onMessage) {
+      return;
+    }
+
+    if (!['auth_challenge', 'auth_ok', 'auth_fail', 'pair_wait', 'pair_ok'].includes(message.type) && this.onMessage) {
       this.onMessage(message);
     }
   }
 
   sendJson(obj) {
     const link = this.connection;
-    if (!link || !link.connected) return Promise.reject(new Error('请先在设备上按 BOOT 键确认连接'));
+    if (!link || !link.connected) return Promise.reject(new Error('设备尚未完成鉴权连接'));
     return this.enqueue(link, JSON.stringify(obj));
   }
 

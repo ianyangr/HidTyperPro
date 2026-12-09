@@ -362,6 +362,39 @@
           <text class="info-v">{{gbkReady ? '已加载' : '未内置（按需生成 utils/gbk.js）'}}</text>
         </view>
         <view class="field-hint">提示：BLE 模式支持手机全程不断网输入；如需无线 OTA 升级固件，请连接设备 Wi-Fi 热点访问 http://192.168.4.1。</view>
+
+        <!-- 我的绑定设备（1 微信可绑多台，单台仅归属 1 人 + 30 天冷却解绑） -->
+      <view class="card">
+        <view class="card-hd">
+          <text class="card-title">我的设备</text>
+          <view class="drawer-ops">
+            <text class="text-btn" bindtap="manualBindDevice">输码</text>
+            <text class="text-btn" bindtap="scanBindDevice">扫码绑定</text>
+          </view>
+        </view>
+        <view class="bound-item" wx:for="{{boundDevices}}" wx:key="sn">
+          <view class="bound-main">
+            <text class="bound-sn num">{{item.sn}}</text>
+            <text class="bound-sub num">蓝牙尾号 {{item.bleSuffix}} · 代数 v{{item.epoch}}</text>
+          </view>
+          <text
+            class="bound-act {{item.canUnbind ? 'danger' : 'muted'}}"
+            bindtap="onUnbindTap"
+            data-sn="{{item.sn}}"
+            data-can="{{item.canUnbind}}"
+            data-days="{{item.unbindRemainDays}}"
+          >{{item.canUnbind ? '解绑' : (item.unbindRemainDays + '天后可解绑')}}</text>
+        </view>
+        <view class="empty-tip compact" wx:if="{{boundDevices.length === 0}}">
+          暂无已绑定设备，连接蓝牙或扫码机身码即可自动绑定
+        </view>
+      </view>
+
+      <!-- 微信官方流量主 Banner 广告预留位（未开通或后台关闭时零占位） -->
+      <view class="ad-slot" wx:if="{{adBannerUnitId}}">
+        <ad unit-id="{{adBannerUnitId}}" binderror="onBannerAdError"></ad>
+      </view>
+
       </view>
     </view>
   </view>
@@ -404,7 +437,7 @@
     <view wx:if="{{pairingName}}">
       <view class="ble-item-name">{{pairingName}}</view>
       <view class="ble-pairing-hint">
-        {{pairingSeconds ? '请在 ' + pairingSeconds + ' 秒内短按并松开板子的 BOOT 键。等待确认时，板子会闪紫灯。' : '正在建立蓝牙连接。如手机弹出系统配对提示，请先确认。'}}
+        {{pairingSeconds ? '首次绑定或换绑确认：请在 ' + pairingSeconds + ' 秒内短按并松开板子的 BOOT 键（板子闪紫灯）。' : (pairingStatus || '正在建立蓝牙连接。如手机弹出系统配对提示，请先确认。')}}
       </view>
       <text class="text-btn" bindtap="closeBleSheet">取消连接</text>
     </view>

@@ -2,11 +2,12 @@
 #include <Arduino.h>
 
 // ===== 固件与硬件引脚（按实际 PCB 修改）=====
-#define FW_VERSION       "1.3.1"
+#define FW_VERSION       "1.4.1"
 #define PIN_BTN          0     // 物理急停/重置键（默认 BOOT 键，低电平触发）
 #define PIN_RGB          48    // 板载 WS2812 RGB 引脚（部分开发板为 38）
 #define RGB_COUNT        1
 #define WDT_TIMEOUT_SEC  10    // 硬件看门狗超时(秒)
+#define ALLOW_DEV_FACTORY_FALLBACK 1  // 1: 开发联调自动用测试根密钥；量产必须改为 0 并由产线写入 factory NVS
 
 // ===== 三档打字速度预设 {普通按键ms, 汉字转换等待ms} =====
 struct SpeedProfile {
@@ -38,4 +39,3 @@ enum class LedMode {
   PAIRING,       // 紫闪：等待按 BOOT 键确认连接
   PAUSED         // 黄常亮：已暂停
 };
-

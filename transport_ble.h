@@ -13,7 +13,7 @@ public:
   using Action = std::function<void()>;
   using Message = std::function<void(const char*, size_t)>;
 
-  void configure(const SecurityMgr& security, Action ready, Action lost, Message message);
+  void configure(SecurityMgr& security, Action ready, Action lost, Message message);
   bool begin();
   bool end();
   void loop();
@@ -29,7 +29,7 @@ private:
   static constexpr size_t RX_QUEUE = 4;
   static constexpr size_t TX_QUEUE = 12;
 
-  enum class Phase { AwaitingLink, AwaitingButton, Confirmed, Ready };
+  enum class Phase { AwaitingLink, AwaitingAuth, AwaitingButton, Confirmed, Ready, Failing };
 
   template<size_t Limit> struct Frame {
     size_t len = 0;
@@ -46,26 +46,31 @@ private:
   void resetSession();
   void sendFragment(uint16_t handle, uint16_t mtu, uint32_t now);
   void queueText(const char* json, size_t len);
+  void generateNonce();
+  void queueAuthChallenge();
+  void queueAuthOk();
+  void handleAuthMessage(const char* data, size_t len, uint32_t now);
 
-  const SecurityMgr* security_ = nullptr;
+  SecurityMgr* security_ = nullptr;
   NimBLEServer* server_ = nullptr;
   NimBLECharacteristic* txChar_ = nullptr;
   Action onReady_, onLost_;
   Message onMessage_;
 
-  // NimBLE callbacks own connection state and assemble bounded RX frames here.
   std::mutex mutex_;
   uint16_t peer_ = NO_PEER, mtu_ = 23;
   uint32_t generation_ = 0, connectedAt_ = 0;
   bool subscribed_ = false, disconnectPending_ = false;
-  bool encrypted_ = false, peerApproved_ = false;
+  bool encrypted_ = false, rxEnabled_ = false;
   Frame<RX_LIMIT> rx_[RX_QUEUE];
   size_t rxHead_ = 0, rxCount_ = 0;
   uint16_t rxFrame_ = 0, lastRxFrame_ = 0;
 
-  // Physical approval, TX and command dispatch run only on the Arduino loop.
   Phase phase_ = Phase::AwaitingLink;
-  uint32_t loopGeneration_ = 0, pairStartedAt_ = 0, confirmedAt_ = 0, controlAt_ = 0, txAt_ = 0;
+  uint32_t loopGeneration_ = 0, authStartedAt_ = 0, pairStartedAt_ = 0;
+  uint32_t confirmedAt_ = 0, failAt_ = 0, controlAt_ = 0, txAt_ = 0;
+  uint32_t pendingEpoch_ = 0;
+  char nonce_[33]{};
   Frame<TX_LIMIT> tx_[TX_QUEUE];
   size_t txHead_ = 0, txCount_ = 0, txOffset_ = 0;
   uint16_t txFrame_ = 1;

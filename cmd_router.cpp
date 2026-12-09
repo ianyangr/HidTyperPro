@@ -11,14 +11,14 @@ void CmdRouter::publishState(const char* event, const char* reason) {
   const auto s = hid_->snapshot();
   const auto& cfg = security_->config();
   if (!reason[0] && !s.active && !s.restoring && strcmp(event, "state") == 0) reason = s.stopReason;
-  char out[384];
-  // The SSID is generated in SecurityMgr from the hardware identifier.
+  char out[400];
   int len = snprintf(out, sizeof(out),
     "{\"type\":\"%s\",\"reason\":\"%s\",\"usb\":%u,\"ledSync\":%u,"
     "\"caps\":%u,\"num\":%u,\"active\":%u,\"paused\":%u,\"ready\":%u,\"restoring\":%u,\"mode\":\"%s\","
-    "\"speed\":%u,\"ssid\":\"%s\",\"sn\":\"%s\",\"tx\":%u,\"ver\":\"%s\",\"job\":%lu,\"nextSeq\":%lu}",
+    "\"speed\":%u,\"ssid\":\"%s\",\"sn\":\"%s\",\"epoch\":%lu,\"tx\":%u,\"ver\":\"%s\",\"job\":%lu,\"nextSeq\":%lu}",
     event, reason, s.usbMounted, s.ledSynced, s.capsLock, s.numLock,
-    s.active, s.paused, s.ready, s.restoring, s.mode, s.speedIdx, cfg.ssid.c_str(), cfg.serialNumber, cfg.txPowerIdx,
+    s.active, s.paused, s.ready, s.restoring, s.mode, s.speedIdx, cfg.ssid.c_str(), cfg.serialNumber,
+    static_cast<unsigned long>(security_->bindEpoch()), cfg.txPowerIdx,
     FW_VERSION, static_cast<unsigned long>(s.job), static_cast<unsigned long>(s.nextSeq));
   if (len > 0 && size_t(len) < sizeof(out)) ble_->broadcastText(out, len);
 }

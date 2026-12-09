@@ -1,13 +1,16 @@
 #include "transport_ble.h"
+#include <ArduinoJson.h>
+#include <esp_random.h>
 #include <algorithm>
 
 namespace {
 constexpr size_t HEADER = 4;
 constexpr uint16_t FINAL = 0x8000;
 constexpr uint32_t LINK_MS = 15000;
+constexpr uint32_t AUTH_MS = 18000;       // 允许小程序联网完成首次绑定后再回复 HMAC
 constexpr uint32_t BUTTON_MS = 30000;
 constexpr uint32_t CONFIRMED_MS = 10000;
-constexpr char PAIR_OK[] = "{\"type\":\"pair_ok\"}";
+constexpr uint32_t FAIL_HOLD_MS = 350;    // 等待 auth_fail 发出后再断开连接
 
 bool encryptedLink(const NimBLEConnInfo& conn) {
   return conn.isEncrypted() && conn.getSecKeySize() == 16;
@@ -18,7 +21,7 @@ uint16_t read16(const uint8_t* data) { return uint16_t(data[0]) | (uint16_t(data
 bool due(uint32_t now, uint32_t at) { return static_cast<int32_t>(now - at) >= 0; }
 }
 
-void TransportBle::configure(const SecurityMgr& security, Action ready, Action lost, Message message) {
+void TransportBle::configure(SecurityMgr& security, Action ready, Action lost, Message message) {
   security_ = &security;
   onReady_ = std::move(ready);
   onLost_ = std::move(lost);
@@ -31,7 +34,7 @@ bool TransportBle::begin() {
   if (!NimBLEDevice::init(cfg.ssid.c_str())) return false;
   NimBLEDevice::setMTU(247);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
-  NimBLEDevice::setSecurityAuth(false, false, true); // Just Works, fresh key per link, with SC preferred.
+  NimBLEDevice::setSecurityAuth(false, false, true);
   applyTxPower(cfg.txPowerIdx);
   server_ = NimBLEDevice::createServer();
   if (!server_) { end(); return false; }
@@ -61,7 +64,7 @@ bool TransportBle::end() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     peer_ = NO_PEER;
-    subscribed_ = encrypted_ = peerApproved_ = disconnectPending_ = false;
+    subscribed_ = encrypted_ = rxEnabled_ = disconnectPending_ = false;
     ++generation_;
     resetRx();
   }
@@ -86,7 +89,7 @@ void TransportBle::onConnect(NimBLEServer* server, NimBLEConnInfo& conn) {
     if (peer_ == NO_PEER) {
       peer_ = handle;
       mtu_ = 23;
-      subscribed_ = peerApproved_ = false;
+      subscribed_ = rxEnabled_ = false;
       encrypted_ = encryptedLink(conn);
       connectedAt_ = millis();
       ++generation_;
@@ -101,7 +104,7 @@ void TransportBle::onDisconnect(NimBLEServer*, NimBLEConnInfo& conn, int) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (conn.getConnHandle() != peer_) return;
   peer_ = NO_PEER;
-  subscribed_ = encrypted_ = peerApproved_ = false;
+  subscribed_ = encrypted_ = rxEnabled_ = false;
   disconnectPending_ = true;
   ++generation_;
   resetRx();
@@ -134,7 +137,7 @@ void TransportBle::onWrite(NimBLECharacteristic* ch, NimBLEConnInfo& conn) {
   const size_t len = value.size() - HEADER;
 
   std::lock_guard<std::mutex> lock(mutex_);
-  if (conn.getConnHandle() != peer_ || !subscribed_ || !peerApproved_ ||
+  if (conn.getConnHandle() != peer_ || !subscribed_ || !rxEnabled_ ||
       !encrypted_ || !encryptedLink(conn) || frame == 0 || frame == lastRxFrame_) return;
   if (rxCount_ == RX_QUEUE || offset + len > RX_LIMIT) return;
   auto& slot = rx_[(rxHead_ + rxCount_) % RX_QUEUE];
@@ -159,8 +162,76 @@ void TransportBle::resetSession() {
   txHead_ = txCount_ = txOffset_ = 0;
   txFrame_ = 1;
   txFailures_ = 0;
+  pendingEpoch_ = 0;
+  nonce_[0] = '\0';
   txAt_ = controlAt_ = millis();
   if (wasApproved && onLost_) onLost_();
+}
+
+void TransportBle::generateNonce() {
+  uint8_t raw[16];
+  esp_fill_random(raw, sizeof(raw));
+  for (int i = 0; i < 16; ++i) snprintf(nonce_ + i * 2, 3, "%02x", raw[i]);
+  nonce_[32] = '\0';
+}
+
+void TransportBle::queueAuthChallenge() {
+  const auto& cfg = security_->config();
+  char buf[192];
+  const int len = snprintf(buf, sizeof(buf),
+    "{\"type\":\"auth_challenge\",\"sn\":\"%s\",\"ssid\":\"%s\",\"epoch\":%lu,\"nonce\":\"%s\"}",
+    cfg.serialNumber, cfg.ssid.c_str(),
+    static_cast<unsigned long>(security_->bindEpoch()), nonce_);
+  if (len > 0 && size_t(len) < sizeof(buf)) queueText(buf, len);
+}
+
+void TransportBle::queueAuthOk() {
+  const auto& cfg = security_->config();
+  char buf[128];
+  const int len = snprintf(buf, sizeof(buf),
+    "{\"type\":\"auth_ok\",\"sn\":\"%s\",\"epoch\":%lu}",
+    cfg.serialNumber, static_cast<unsigned long>(security_->bindEpoch()));
+  if (len > 0 && size_t(len) < sizeof(buf)) queueText(buf, len);
+}
+
+void TransportBle::handleAuthMessage(const char* data, size_t len, uint32_t now) {
+  JsonDocument doc;
+  if (deserializeJson(doc, data, len, DeserializationOption::NestingLimit(2))) return;
+  if (strcmp(doc["cmd"] | "", "auth") != 0) return;
+
+  const uint32_t incomingEpoch = doc["epoch"] | uint32_t(0);
+  const char* proof = doc["proof"] | "";
+  const auto result = security_->verifyAuth(incomingEpoch, proof, nonce_);
+
+  if (result == AuthVerifyResult::OK_EXISTING) {
+    // 老主人日常重连：直接通过，无需按 BOOT 键
+    nonce_[0] = '\0';
+    phase_ = Phase::Confirmed;
+    confirmedAt_ = now;
+    queueAuthOk();
+    controlAt_ = now + 350;
+    if (onReady_) onReady_();
+    return;
+  }
+
+  if (result == AuthVerifyResult::OK_NEW_BIND) {
+    // 首次绑定或新主人换绑：要求按一次 BOOT 键确认实体在手边
+    nonce_[0] = '\0';
+    pendingEpoch_ = incomingEpoch;
+    phase_ = Phase::AwaitingButton;
+    pairStartedAt_ = controlAt_ = now;
+    return;
+  }
+
+  const char* reason = "invalid";
+  if (result == AuthVerifyResult::EPOCH_REVOKED) reason = "revoked";
+  else if (result == AuthVerifyResult::NOT_PROVISIONED) reason = "not_provisioned";
+
+  char failBuf[96];
+  const int n = snprintf(failBuf, sizeof(failBuf), "{\"type\":\"auth_fail\",\"reason\":\"%s\"}", reason);
+  if (n > 0 && size_t(n) < sizeof(failBuf)) queueText(failBuf, n);
+  phase_ = Phase::Failing;
+  failAt_ = now + FAIL_HOLD_MS;
 }
 
 bool TransportBle::confirmPairing(uint32_t pressedAt) {
@@ -170,13 +241,17 @@ bool TransportBle::confirmPairing(uint32_t pressedAt) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (generation_ != loopGeneration_ || peer_ == NO_PEER || !subscribed_ || !encrypted_ ||
         now - pairStartedAt_ >= BUTTON_MS || !due(pressedAt, pairStartedAt_)) {
-      return true; // Consume the button event without approving a stale request.
+      return true;
     }
-    peerApproved_ = true;
   }
+  // 持久化新代数，永久吊销前任主人密钥
+  if (pendingEpoch_ > security_->bindEpoch()) {
+    if (!security_->commitEpoch(pendingEpoch_)) return true;
+  }
+  pendingEpoch_ = 0;
   phase_ = Phase::Confirmed;
   confirmedAt_ = now;
-  queueText(PAIR_OK, sizeof(PAIR_OK) - 1);
+  queueAuthOk();
   controlAt_ = now + 350;
   if (onReady_) onReady_();
   return true;
@@ -259,34 +334,57 @@ void TransportBle::loop() {
   if (phase_ == Phase::AwaitingLink) {
     if (now - since >= LINK_MS) { server_->disconnect(handle); return; }
     if (!subscribed || !encrypted) return;
-    phase_ = Phase::AwaitingButton;
-    pairStartedAt_ = controlAt_ = now;
+    generateNonce();
+    phase_ = Phase::AwaitingAuth;
+    authStartedAt_ = now;
+    controlAt_ = now;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (generation_ == generation) rxEnabled_ = true;
+    }
   }
+
+  if (phase_ == Phase::Failing) {
+    sendFragment(handle, mtu, now);
+    if (!txCount_ || due(now, failAt_)) server_->disconnect(handle);
+    return;
+  }
+
   if (!subscribed || !encrypted ||
+      (phase_ == Phase::AwaitingAuth && now - authStartedAt_ >= AUTH_MS) ||
       (phase_ == Phase::AwaitingButton && now - pairStartedAt_ >= BUTTON_MS) ||
       (phase_ == Phase::Confirmed && now - confirmedAt_ >= CONFIRMED_MS)) {
     server_->disconnect(handle);
     return;
   }
 
-  if (message.len && (phase_ == Phase::Confirmed || phase_ == Phase::Ready)) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (generation_ != generation || !peerApproved_ || !subscribed_ || !encrypted_) return;
+  if (message.len) {
+    if (phase_ == Phase::AwaitingAuth) {
+      handleAuthMessage(message.data, message.len, now);
+    } else if (phase_ == Phase::Confirmed || phase_ == Phase::Ready) {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation_ != generation || !rxEnabled_ || !subscribed_ || !encrypted_) return;
+      }
+      phase_ = Phase::Ready;
+      if (onMessage_) onMessage_(message.data, message.len);
     }
-    phase_ = Phase::Ready;
-    if (onMessage_) onMessage_(message.data, message.len);
   }
+
   if (!txCount_ && due(now, controlAt_)) {
-    if (phase_ == Phase::AwaitingButton) {
-      char wait[56];
+    if (phase_ == Phase::AwaitingAuth) {
+      queueAuthChallenge();
+      controlAt_ = now + 2000;
+    } else if (phase_ == Phase::AwaitingButton) {
+      char wait[72];
       const unsigned seconds = (BUTTON_MS - (now - pairStartedAt_) + 999) / 1000;
-      const int len = snprintf(wait, sizeof(wait), "{\"type\":\"pair_wait\",\"seconds\":%u}", seconds);
+      const int len = snprintf(wait, sizeof(wait), "{\"type\":\"pair_wait\",\"seconds\":%u,\"mode\":\"bind\"}", seconds);
       queueText(wait, len);
+      controlAt_ = now + 350;
     } else if (phase_ == Phase::Confirmed) {
-      queueText(PAIR_OK, sizeof(PAIR_OK) - 1);
+      queueAuthOk();
+      controlAt_ = now + 350;
     }
-    controlAt_ = now + 350;
   }
   sendFragment(handle, mtu, now);
 }
