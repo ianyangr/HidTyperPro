@@ -21,6 +21,7 @@ public:
   void broadcastText(const char* json, size_t len);
   bool waitingForConfirmation() const { return phase_ == Phase::AwaitingButton; }
   bool confirmPairing(uint32_t pressedAt);
+  void clearBonds();
 
 private:
   static constexpr uint16_t NO_PEER = BLE_HS_CONN_HANDLE_NONE;
@@ -61,15 +62,16 @@ private:
   uint16_t peer_ = NO_PEER, mtu_ = 23;
   uint32_t generation_ = 0, connectedAt_ = 0;
   bool subscribed_ = false, disconnectPending_ = false;
-  bool encrypted_ = false, rxEnabled_ = false;
+  bool encrypted_ = false, rxEnabled_ = false, authFailed_ = false;
   Frame<RX_LIMIT> rx_[RX_QUEUE];
   size_t rxHead_ = 0, rxCount_ = 0;
   uint16_t rxFrame_ = 0, lastRxFrame_ = 0;
 
   Phase phase_ = Phase::AwaitingLink;
-  uint32_t loopGeneration_ = 0, authStartedAt_ = 0, pairStartedAt_ = 0;
+  uint32_t loopGeneration_ = 0, subscribedAt_ = 0, authStartedAt_ = 0, pairStartedAt_ = 0;
   uint32_t confirmedAt_ = 0, failAt_ = 0, controlAt_ = 0, txAt_ = 0;
   uint32_t pendingEpoch_ = 0;
+  bool securityRequested_ = false;
   char nonce_[33]{};
   Frame<TX_LIMIT> tx_[TX_QUEUE];
   size_t txHead_ = 0, txCount_ = 0, txOffset_ = 0;

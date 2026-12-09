@@ -1,7 +1,7 @@
 const SVC_UUID = '6E400001-B5A3-F393-E0A9-E50E24DCCA9E';
 const RX_UUID = '6E400002-B5A3-F393-E0A9-E50E24DCCA9E';
 const TX_UUID = '6E400003-B5A3-F393-E0A9-E50E24DCCA9E';
-const LINK_TIMEOUT = 15000;
+const LINK_TIMEOUT = 22000;
 const AUTH_TIMEOUT = 18000;
 const LIMIT = 1280;
 const HEADER = 4;
@@ -49,8 +49,10 @@ class BleClient {
     wx.onBLEConnectionStateChange(event => {
       const link = this.connection;
       if (link && !event.connected && event.deviceId === link.deviceId) {
-        const detail = link.awaitingBoot ? '设备已退出确认，请重新连接后短按 BOOT'
-          : '蓝牙连接已断开，请靠近设备重试';
+        const detail = link.awaitingBoot
+          ? '设备已退出确认，请重新连接后短按 BOOT'
+          : (link.connected ? '蓝牙连接已断开，请靠近设备重试'
+            : '蓝牙配对未完成或连接断开；若系统蓝牙中曾配对过此设备，请先取消配对后重试');
         this.clearConnection(link, new Error(detail));
         if (link.connected && this.onDisconnect) this.onDisconnect();
       }
@@ -147,12 +149,12 @@ class BleClient {
       };
       this.connection = link;
       checkAttempt();
-      const services = await call('getBLEDeviceServices', { deviceId }, 1500);
+      const services = await call('getBLEDeviceServices', { deviceId }, 3000);
       const service = (services.services || []).find(item => item.uuid.toUpperCase() === SVC_UUID);
       if (!service) throw new Error('未找到 AirKey 蓝牙服务');
       link.serviceId = service.uuid;
       const options = { deviceId, serviceId: link.serviceId };
-      const characteristics = await call('getBLEDeviceCharacteristics', options, 1500);
+      const characteristics = await call('getBLEDeviceCharacteristics', options, 3000);
       checkAttempt();
       const chars = characteristics.characteristics || [];
       const rx = chars.find(item => item.uuid.toUpperCase() === RX_UUID && item.properties.write);
@@ -167,7 +169,7 @@ class BleClient {
       });
       approved.catch(() => {});
       await call('notifyBLECharacteristicValueChange',
-        Object.assign({}, options, { characteristicId: tx.uuid, state: true }), 3500);
+        Object.assign({}, options, { characteristicId: tx.uuid, state: true }), 8000);
       await approved;
       checkAttempt();
       if (this.connection !== link) throw new Error('蓝牙连接已断开');

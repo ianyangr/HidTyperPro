@@ -123,7 +123,6 @@ Page({
     this.setData({ dark });
     this.applyNavTheme(dark);
 
-
     const legacy = wx.getStorageSync(LEGACY_RECENT_KEY);
     if (legacy && legacy.deviceId && !wx.getStorageSync(RECENT_KEY)) {
       wx.setStorageSync(RECENT_KEY, { deviceId: legacy.deviceId, name: legacy.name });
@@ -298,13 +297,19 @@ Page({
     this.startBleScan();
   },
 
+  decorateBleList(list) {
+    return (list || [])
+      .map(item => Object.assign({}, item, { bound: !!cloudAuth.findBoundByBleName(item.name) }))
+      .sort((a, b) => Number(b.bound) - Number(a.bound) || Number(b.isTarget) - Number(a.isTarget) || b.rssi - a.rssi);
+  },
+
   async startBleScan() {
     if (this.connecting) return;
     const token = this.scanToken = {};
     this.setData({ scanning: true, bleDevices: [] });
     try {
       await ble.startScan(list => {
-        if (this.scanToken === token) this.setData({ bleDevices: list });
+        if (this.scanToken === token) this.setData({ bleDevices: this.decorateBleList(list) });
       }, this.data.showAllBle, 15000, () => {
         if (this.scanToken === token) this.setData({ scanning: false });
       });
@@ -351,8 +356,10 @@ Page({
 
   async reconnectRecent() {
     if (!this.autoReconnect || this.reconnecting || this.connecting || this.data.showBleSheet) return;
+    if (!cloudAuth.getCachedDevices().length) return;
     const saved = wx.getStorageSync(RECENT_KEY);
     if (!saved || !saved.deviceId) return;
+    if (/^AirKey-[A-Za-z0-9]{5}$/i.test(saved.name || '') && !cloudAuth.findBoundByBleName(saved.name)) return;
     this.reconnecting = true;
     try {
       const device = await ble.findRecent(saved);
@@ -365,6 +372,19 @@ Page({
     }
   },
 
+  promptBindFirst(content) {
+    this.closeBleSheet();
+    wx.showModal({
+      title: '请先绑定设备',
+      content: content || '该设备尚未绑定到当前微信，请先前往「设置 → 我的设备」扫码或输入序列号绑定后再连接蓝牙。',
+      confirmText: '去绑定',
+      cancelText: '取消',
+      success: res => {
+        if (res.confirm) this.setData({ tab: 2, openPop: '' });
+      }
+    });
+  },
+
   connectBleDevice(e) {
     if (this.connecting || this.data.running) return;
     const { id, name } = e.currentTarget.dataset;
@@ -372,74 +392,87 @@ Page({
       this.closeBleSheet();
       return;
     }
+    if (!cloudAuth.getCachedDevices().length) {
+      this.promptBindFirst('当前微信尚未绑定任何设备，请先前往「设置 → 我的设备」绑定后再连接蓝牙。');
+      return;
+    }
+    if (/^AirKey-[A-Za-z0-9]{5}$/i.test(name) && !cloudAuth.findBoundByBleName(name)) {
+      this.promptBindFirst(`设备 ${name} 尚未绑定到当前微信，请先绑定后再连接蓝牙。`);
+      return;
+    }
     this.autoReconnect = false;
     this.connectTo(id, name, true);
   },
 
   async connectTo(id, name, manual) {
-      if (this.connecting) return;
-      this.connecting = true;
-      this.pairingCancelled = false;
-      this.syncedInit = false;
-      let showError = manual;
-      if (this.data.bleConnected) this.connectionLost();
-      if (manual) {
-        this.setData({
-          pairingName: name,
-          pairingSeconds: 0,
-          pairingStatus: '正在建立蓝牙加密连接…',
-          scanning: false
-        });
-      }
-      try {
-        const info = await ble.connect(id, {
-          onAuthChallenge: async ({ sn, epoch, nonce }) => {
-            if (this.closed || this.pairingCancelled) throw new Error('连接已取消');
-            if (manual) this.setData({ pairingStatus: '正在校验设备归属与离线密钥…' });
-            return cloudAuth.solveBleChallenge(sn, epoch, nonce);
-          },
-          onAwaitingBoot: seconds => {
-            if (this.closed || this.pairingCancelled) return;
-            showError = true;
-            this.setData({
-              showBleSheet: true,
-              scanning: false,
-              pairingName: name,
-              pairingSeconds: seconds,
-              pairingStatus: ''
-            });
-          }
-        });
-        if (this.closed || this.pairingCancelled) { await ble.disconnect(); return; }
-        this.connectedId = id;
-        this.autoReconnect = true;
-        wx.setStorageSync(RECENT_KEY, { deviceId: id, name });
-        this.setData({
-          bleConnected: true, bleName: name, mtu: info.mtu,
-          serialNumber: info.sn || this.data.serialNumber,
-          statusText: this.data.usbReady ? 'USB 就绪' : '同步状态…',
-          showBleSheet: false, scanning: false
-        });
-        this.syncState();
-        cloudAuth.reportDailyActive(info.sn || '');
+    if (this.connecting) return;
+    this.connecting = true;
+    this.pairingCancelled = false;
+    this.syncedInit = false;
+    let showError = manual;
+    if (this.data.bleConnected) this.connectionLost();
+    if (manual) {
+      this.setData({
+        pairingName: name,
+        pairingSeconds: 0,
+        pairingStatus: '正在建立蓝牙加密连接…',
+        scanning: false
+      });
+    }
+    try {
+      const info = await ble.connect(id, {
+        onAuthChallenge: async ({ sn, epoch, nonce }) => {
+          if (this.closed || this.pairingCancelled) throw new Error('连接已取消');
+          if (manual) this.setData({ pairingStatus: '正在校验设备归属与离线密钥…' });
+          return cloudAuth.solveBleChallenge(sn, epoch, nonce);
+        },
+        onAwaitingBoot: seconds => {
+          if (this.closed || this.pairingCancelled) return;
+          showError = true;
+          this.setData({
+            showBleSheet: true,
+            scanning: false,
+            pairingName: name,
+            pairingSeconds: seconds,
+            pairingStatus: ''
+          });
+        }
+      });
+      if (this.closed || this.pairingCancelled) { await ble.disconnect(); return; }
+      this.connectedId = id;
+      this.autoReconnect = true;
+      wx.setStorageSync(RECENT_KEY, { deviceId: id, name });
+      this.setData({
+        bleConnected: true, bleName: name, mtu: info.mtu,
+        serialNumber: info.sn || this.data.serialNumber,
+        statusText: this.data.usbReady ? 'USB 就绪' : '同步状态…',
+        showBleSheet: false, scanning: false
+      });
+      this.syncState();
+      cloudAuth.reportDailyActive(info.sn || '');
+      cloudAuth.bootstrap().then(({ devices }) => {
+        if (!this.closed) this.setData({ boundDevices: devices || [] });
+      });
+      this.showToast('已连接 ' + name, 'ok');
+    } catch (err) {
+      if (!manual) this.autoReconnect = false;
+      if (err && (err.authReason === 'revoked' || err.code === 'NOT_BOUND')) {
+        wx.removeStorageSync(RECENT_KEY);
+        this.autoReconnect = false;
         cloudAuth.bootstrap().then(({ devices }) => {
           if (!this.closed) this.setData({ boundDevices: devices || [] });
         });
-        this.showToast('已连接 ' + name, 'ok');
-      } catch (err) {
-        if (err && err.authReason === 'revoked') {
-          wx.removeStorageSync(RECENT_KEY);
-          this.autoReconnect = false;
-          cloudAuth.bootstrap().then(({ devices }) => {
-            if (!this.closed) this.setData({ boundDevices: devices || [] });
-          });
-        }
-        if (showError && !this.closed && !this.pairingCancelled) this.showBluetoothError(err);
-      } finally {
-        this.connecting = false;
-        if (!this.closed) this.setData({ pairingName: '', pairingSeconds: 0, pairingStatus: '' });
       }
-    },
+      if (err && err.code === 'NOT_BOUND' && !this.closed && !this.pairingCancelled) {
+        if (showError) this.promptBindFirst(err.message);
+      } else if (showError && !this.closed && !this.pairingCancelled) {
+        this.showBluetoothError(err);
+      }
+    } finally {
+      this.connecting = false;
+      if (!this.closed) this.setData({ pairingName: '', pairingSeconds: 0, pairingStatus: '' });
+    }
+  },
 
   async disconnectBle() {
     this.autoReconnect = false;
@@ -482,7 +515,7 @@ Page({
       patch.bleName = d.ssid;
       wx.setStorageSync(RECENT_KEY, { deviceId: this.connectedId, name: d.ssid });
     }
-    if (typeof d.sn === 'string' && /^[A-Z0-9]{18}$/.test(d.sn)) patch.serialNumber = d.sn;
+    if (typeof d.sn === 'string' && /^[A-Z0-9]{16,18}$/.test(d.sn)) patch.serialNumber = d.sn;
     if (d.tx !== undefined) {
       patch.cfgTx = Number(d.tx);
       patch.txHint = TX_HINTS[patch.cfgTx] || '';
@@ -578,9 +611,9 @@ Page({
       this.showToast(this.environmentTest ? '请检查电脑上的测试字符' : '文字输入完成', 'ok');
       const wasEnvTest = this.environmentTest;
       this.resetTimer = setTimeout(() => {
-              this.resetTyping();
-              if (!wasEnvTest) adManager.maybeShowInterstitialAfterTask();
-            }, 1600);
+        this.resetTyping();
+        if (!wasEnvTest) adManager.maybeShowInterstitialAfterTask();
+      }, 1600);
     } else {
       const message = STOP_REASONS[reason] || '设备已停止输入';
       this.showToast(message, reason === 'user' ? '' : 'err');
@@ -595,16 +628,16 @@ Page({
   },
 
   refreshAllEtas() {
-      const { text, speed } = this.data;
-      const len = Array.from(text).length;
-      const fileLen = Array.from(this.fileText || '').length;
-      this.setData({
-        charCount: len,
-        etaText: this.formatEta(len, speed),
-        fileCharCount: fileLen,
-        fileEtaText: this.formatEta(fileLen, speed)
-      });
-    },
+    const { text, speed } = this.data;
+    const len = Array.from(text).length;
+    const fileLen = Array.from(this.fileText || '').length;
+    this.setData({
+      charCount: len,
+      etaText: this.formatEta(len, speed),
+      fileCharCount: fileLen,
+      fileEtaText: this.formatEta(fileLen, speed)
+    });
+  },
 
   // ===== 输入页交互 =====
   onTextInput(e) {
@@ -642,35 +675,35 @@ Page({
   },
 
   // ===== 文件页交互（微信对话选 .txt / .docx） =====
-    async chooseWechatFile() {
-      if (this.data.running) {
-        return this.showToast('正在输入中，请先停止当前任务', 'err');
+  async chooseWechatFile() {
+    if (this.data.running) {
+      return this.showToast('正在输入中，请先停止当前任务', 'err');
+    }
+    this.setData({ openPop: '' });
+    try {
+      wx.showLoading({ title: '读取文档中...', mask: true });
+      const parsed = await fileParser.pickAndParseFile();
+      wx.hideLoading();
+      this.fileText = parsed.text;
+      const len = Array.from(parsed.text).length;
+      this.setData({
+        fileName: parsed.name,
+        fileExt: parsed.ext,
+        fileSizeText: parsed.sizeText,
+        fileCharCount: len,
+        fileEtaText: this.formatEta(len, this.data.speed)
+      });
+      this.showToast('文件已就绪', 'ok');
+    } catch (err) {
+      wx.hideLoading();
+      if (err && err.errMsg && err.errMsg.includes('cancel')) return;
+      if (err && err.message && err.message.includes('30,000')) {
+        wx.showModal({ title: '文档超出字数上限', content: err.message, showCancel: false });
+      } else {
+        this.showToast((err && err.message) || '文件解析失败', 'err');
       }
-      this.setData({ openPop: '' });
-      try {
-        wx.showLoading({ title: '读取文档中...', mask: true });
-        const parsed = await fileParser.pickAndParseFile();
-        wx.hideLoading();
-        this.fileText = parsed.text;
-        const len = Array.from(parsed.text).length;
-        this.setData({
-          fileName: parsed.name,
-          fileExt: parsed.ext,
-          fileSizeText: parsed.sizeText,
-          fileCharCount: len,
-          fileEtaText: this.formatEta(len, this.data.speed)
-        });
-        this.showToast('文件已就绪', 'ok');
-      } catch (err) {
-        wx.hideLoading();
-        if (err && err.errMsg && err.errMsg.includes('cancel')) return;
-        if (err && err.message && err.message.includes('30,000')) {
-          wx.showModal({ title: '文档超出字数上限', content: err.message, showCancel: false });
-        } else {
-          this.showToast((err && err.message) || '文件解析失败', 'err');
-        }
-      }
-    },
+    }
+  },
 
   clearFile() {
     if (this.data.running) return this.showToast('正在输入中，请先停止', 'err');
@@ -812,8 +845,8 @@ Page({
   },
 
   startFileSend() {
-      this.beginTyping(this.fileText);
-    },
+    this.beginTyping(this.fileText);
+  },
 
   startAcknowledged() {
     if (!this.pending || this.pending.frame.cmd !== 'start') return;
@@ -1022,11 +1055,11 @@ Page({
   onUnbindTap(e) {
     const { sn, can, days } = e.currentTarget.dataset;
     if (!can) {
-      return this.showToast(`每 30 天仅可解绑一次，还需等待 ${days} 天`, 'err');
+      return this.showToast(`每 15 天仅可解绑一次，还需等待 ${days} 天`, 'err');
     }
     wx.showModal({
       title: '确认解绑设备',
-      content: `解绑 ${sn} 后，该设备可被其他微信绑定，且需满 30 天后才可再次解绑。确认继续吗？`,
+      content: `解绑 ${sn} 后，该设备可被其他微信绑定，且需满 15 天后才可再次解绑。确认继续吗？`,
       confirmColor: '#e5484d',
       confirmText: '确认解绑',
       success: async res => {

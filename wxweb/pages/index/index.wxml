@@ -152,7 +152,7 @@
       </view>
     </view>
 
-<!-- ==================== 视图 1：文件 ==================== -->
+    <!-- ==================== 视图 1：文件 ==================== -->
     <view class="view {{tab === 1 ? 'active' : ''}}">
       <view class="card file-card">
         <!-- 未选文件态 -->
@@ -362,8 +362,9 @@
           <text class="info-v">{{gbkReady ? '已加载' : '未内置（按需生成 utils/gbk.js）'}}</text>
         </view>
         <view class="field-hint">提示：BLE 模式支持手机全程不断网输入；如需无线 OTA 升级固件，请连接设备 Wi-Fi 热点访问 http://192.168.4.1。</view>
+      </view>
 
-        <!-- 我的绑定设备（1 微信可绑多台，单台仅归属 1 人 + 30 天冷却解绑） -->
+      <!-- 我的绑定设备（1 微信可绑多台，单台仅归属 1 人 + 15 天冷却解绑） -->
       <view class="card">
         <view class="card-hd">
           <text class="card-title">我的设备</text>
@@ -386,15 +387,13 @@
           >{{item.canUnbind ? '解绑' : (item.unbindRemainDays + '天后可解绑')}}</text>
         </view>
         <view class="empty-tip compact" wx:if="{{boundDevices.length === 0}}">
-          暂无已绑定设备，连接蓝牙或扫码机身码即可自动绑定
+          暂无已绑定设备，请先扫码或输入序列号绑定，绑定后方可连接蓝牙
         </view>
       </view>
 
       <!-- 微信官方流量主 Banner 广告预留位（未开通或后台关闭时零占位） -->
       <view class="ad-slot" wx:if="{{adBannerUnitId}}">
         <ad unit-id="{{adBannerUnitId}}" binderror="onBannerAdError"></ad>
-      </view>
-
       </view>
     </view>
   </view>
@@ -444,7 +443,10 @@
     <scroll-view wx:else class="ble-list" scroll-y="true">
       <view class="ble-item" wx:for="{{bleDevices}}" wx:key="deviceId" bindtap="connectBleDevice" data-id="{{item.deviceId}}" data-name="{{item.name}}">
         <view class="ble-item-main">
-          <text class="ble-item-name">{{item.name}}</text>
+          <view class="ble-name-row">
+            <text class="ble-item-name">{{item.name}}</text>
+            <text class="ble-tag {{item.bound ? 'bound' : ''}}">{{item.bound ? '已绑定' : '未绑定'}}</text>
+          </view>
           <text class="ble-item-id">{{item.deviceId}}</text>
         </view>
         <text class="ble-rssi num">{{item.rssi}} dBm</text>

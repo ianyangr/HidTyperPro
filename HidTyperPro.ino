@@ -13,6 +13,45 @@ static bool maintenanceRequested = false;
 static bool initialized = false;
 static uint32_t restartAt = 0, retryBleAt = 0;
 
+void pollSerialProvision() {
+  static char line[128];
+  static size_t pos = 0;
+
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c != '\n') {
+      if (pos < sizeof(line) - 1) line[pos++] = c;
+      continue;
+    }
+    line[pos] = '\0';
+    pos = 0;
+
+    if (strcmp(line, "PROV_INFO") == 0) {
+      Serial.printf("PROV_RES|SN=%s|SSID=%s|EPOCH=%lu\n",
+                    secMgr.config().serialNumber,
+                    secMgr.config().ssid.c_str(),
+                    static_cast<unsigned long>(secMgr.bindEpoch()));
+    } else if (strncmp(line, "PROV_SET ", 9) == 0) {
+      if (secMgr.bindEpoch() > 0) {
+        Serial.println("PROV_ERR|ALREADY_BOUND");
+        continue;
+      }
+      char* sp = strchr(line + 9, ' ');
+      if (!sp) {
+        Serial.println("PROV_ERR|BAD_FORMAT");
+        continue;
+      }
+      *sp = '\0';
+      if (secMgr.provisionFactory(line + 9, sp + 1)) {
+        Serial.printf("PROV_OK|SN=%s\n", secMgr.config().serialNumber);
+      } else {
+        Serial.println("PROV_ERR|WRITE_FAILED");
+      }
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   const bool configReady = secMgr.begin();
@@ -30,6 +69,7 @@ void setup() {
     []() {
       hidEngine.abort("btn", true);
       if (initialized && secMgr.clearAll()) {
+        bleTransport.clearBonds();
         hwIo.showResetColor();
         restartAt = millis() + 2000;
       }
@@ -78,6 +118,7 @@ void loop() {
     retryBleAt = bleTransport.begin() ? 0 : now + 1000;
   }
   bleTransport.loop();
+  pollSerialProvision();
   hidEngine.loop();
   vTaskDelay(1); // Let FreeRTOS reclaim stopped tasks between work iterations.
 }

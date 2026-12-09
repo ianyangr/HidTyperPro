@@ -6,11 +6,11 @@
 namespace {
 constexpr size_t HEADER = 4;
 constexpr uint16_t FINAL = 0x8000;
-constexpr uint32_t LINK_MS = 15000;
-constexpr uint32_t AUTH_MS = 18000;       // 允许小程序联网完成首次绑定后再回复 HMAC
+constexpr uint32_t LINK_MS = 20000;       // 给首次系统配对弹窗预留充足确认时间
+constexpr uint32_t AUTH_MS = 18000;
 constexpr uint32_t BUTTON_MS = 30000;
 constexpr uint32_t CONFIRMED_MS = 10000;
-constexpr uint32_t FAIL_HOLD_MS = 350;    // 等待 auth_fail 发出后再断开连接
+constexpr uint32_t FAIL_HOLD_MS = 350;
 
 bool encryptedLink(const NimBLEConnInfo& conn) {
   return conn.isEncrypted() && conn.getSecKeySize() == 16;
@@ -34,7 +34,8 @@ bool TransportBle::begin() {
   if (!NimBLEDevice::init(cfg.ssid.c_str())) return false;
   NimBLEDevice::setMTU(247);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
-  NimBLEDevice::setSecurityAuth(false, false, true);
+  // 开启 Bonding + Secure Connections：同台手机仅首次弹一次配对框，后续全部自动静默加密
+  NimBLEDevice::setSecurityAuth(true, false, true);
   applyTxPower(cfg.txPowerIdx);
   server_ = NimBLEDevice::createServer();
   if (!server_) { end(); return false; }
@@ -43,8 +44,9 @@ bool TransportBle::begin() {
   auto* service = server_->createService(BLE_SERVICE_UUID);
   if (!service) { end(); return false; }
   auto* rx = service->createCharacteristic(BLE_CHAR_RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC, 244);
+  // 去掉 txChar_ 上的 READ_ENC，防止 GATT 发现或订阅阶段提前触发冲突配对；Notify 仍在 encrypted_ 通过后才推送
   txChar_ = service->createCharacteristic(BLE_CHAR_TX_UUID,
-    NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC, 244);
+    NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ, 244);
   if (!rx || !txChar_) { end(); return false; }
   rx->setCallbacks(this);
   txChar_->setCallbacks(this);
@@ -64,12 +66,16 @@ bool TransportBle::end() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     peer_ = NO_PEER;
-    subscribed_ = encrypted_ = rxEnabled_ = disconnectPending_ = false;
+    subscribed_ = encrypted_ = rxEnabled_ = authFailed_ = disconnectPending_ = false;
     ++generation_;
     resetRx();
   }
   resetSession();
   return true;
+}
+
+void TransportBle::clearBonds() {
+  if (NimBLEDevice::isInitialized()) NimBLEDevice::deleteAllBonds();
 }
 
 void TransportBle::applyTxPower(uint8_t index) {
@@ -89,7 +95,7 @@ void TransportBle::onConnect(NimBLEServer* server, NimBLEConnInfo& conn) {
     if (peer_ == NO_PEER) {
       peer_ = handle;
       mtu_ = 23;
-      subscribed_ = rxEnabled_ = false;
+      subscribed_ = rxEnabled_ = authFailed_ = false;
       encrypted_ = encryptedLink(conn);
       connectedAt_ = millis();
       ++generation_;
@@ -104,7 +110,7 @@ void TransportBle::onDisconnect(NimBLEServer*, NimBLEConnInfo& conn, int) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (conn.getConnHandle() != peer_) return;
   peer_ = NO_PEER;
-  subscribed_ = encrypted_ = rxEnabled_ = false;
+  subscribed_ = encrypted_ = rxEnabled_ = authFailed_ = false;
   disconnectPending_ = true;
   ++generation_;
   resetRx();
@@ -124,7 +130,9 @@ void TransportBle::onSubscribe(NimBLECharacteristic* ch, NimBLEConnInfo& conn, u
 
 void TransportBle::onAuthenticationComplete(NimBLEConnInfo& conn) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (conn.getConnHandle() == peer_) encrypted_ = encryptedLink(conn);
+  if (conn.getConnHandle() != peer_) return;
+  encrypted_ = encryptedLink(conn);
+  if (!encrypted_) authFailed_ = true;
 }
 
 void TransportBle::onWrite(NimBLECharacteristic* ch, NimBLEConnInfo& conn) {
@@ -163,6 +171,8 @@ void TransportBle::resetSession() {
   txFrame_ = 1;
   txFailures_ = 0;
   pendingEpoch_ = 0;
+  subscribedAt_ = 0;
+  securityRequested_ = false;
   nonce_[0] = '\0';
   txAt_ = controlAt_ = millis();
   if (wasApproved && onLost_) onLost_();
@@ -204,7 +214,6 @@ void TransportBle::handleAuthMessage(const char* data, size_t len, uint32_t now)
   const auto result = security_->verifyAuth(incomingEpoch, proof, nonce_);
 
   if (result == AuthVerifyResult::OK_EXISTING) {
-    // 老主人日常重连：直接通过，无需按 BOOT 键
     nonce_[0] = '\0';
     phase_ = Phase::Confirmed;
     confirmedAt_ = now;
@@ -215,7 +224,6 @@ void TransportBle::handleAuthMessage(const char* data, size_t len, uint32_t now)
   }
 
   if (result == AuthVerifyResult::OK_NEW_BIND) {
-    // 首次绑定或新主人换绑：要求按一次 BOOT 键确认实体在手边
     nonce_[0] = '\0';
     pendingEpoch_ = incomingEpoch;
     phase_ = Phase::AwaitingButton;
@@ -244,7 +252,6 @@ bool TransportBle::confirmPairing(uint32_t pressedAt) {
       return true;
     }
   }
-  // 持久化新代数，永久吊销前任主人密钥
   if (pendingEpoch_ > security_->bindEpoch()) {
     if (!security_->commitEpoch(pendingEpoch_)) return true;
   }
@@ -302,7 +309,7 @@ void TransportBle::loop() {
   if (!server_) return;
   uint16_t handle, mtu;
   uint32_t generation, since;
-  bool subscribed, encrypted, disconnected;
+  bool subscribed, encrypted, authFailed, disconnected;
   Frame<RX_LIMIT> message;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -312,6 +319,7 @@ void TransportBle::loop() {
     since = connectedAt_;
     subscribed = subscribed_;
     encrypted = encrypted_;
+    authFailed = authFailed_;
     disconnected = disconnectPending_;
     disconnectPending_ = false;
     if (rxCount_) {
@@ -330,10 +338,24 @@ void TransportBle::loop() {
   if (disconnected && handle == NO_PEER) NimBLEDevice::startAdvertising();
   if (handle == NO_PEER) return;
 
+  if (authFailed) {
+    server_->disconnect(handle);
+    return;
+  }
+
   const uint32_t now = millis();
   if (phase_ == Phase::AwaitingLink) {
     if (now - since >= LINK_MS) { server_->disconnect(handle); return; }
-    if (!subscribed || !encrypted) return;
+    if (!subscribed) return;
+    if (!encrypted) {
+      if (!subscribedAt_) subscribedAt_ = now;
+      // 留出 150ms 让已绑定手机优先完成静默重加密；若未加密则由服务端主动触发唯一一次配对请求
+      if (!securityRequested_ && now - subscribedAt_ >= 150) {
+        securityRequested_ = true;
+        NimBLEDevice::startSecurity(handle);
+      }
+      return;
+    }
     generateNonce();
     phase_ = Phase::AwaitingAuth;
     authStartedAt_ = now;

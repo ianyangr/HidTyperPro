@@ -3,3 +3,6 @@
 /build/
 *.signed.bin
 *.pem
+/local-data/
+/tools/
+/local-data/

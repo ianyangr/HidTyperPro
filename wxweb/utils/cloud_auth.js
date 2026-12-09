@@ -45,7 +45,16 @@ function getCachedDevices() {
 }
 
 function getCachedCredential(sn) {
-  return getCachedDevices().find(item => item.sn === sn) || null;
+  const norm = String(sn || '').trim().toUpperCase();
+  return getCachedDevices().find(item => String(item.sn || '').toUpperCase() === norm) || null;
+}
+
+// 按蓝牙广播名 AirKey-XXXXX 的后 5 位匹配是否属于当前微信号的已绑定设备
+function findBoundByBleName(name) {
+  const m = String(name || '').match(/^AirKey-([A-Za-z0-9]{5})$/i);
+  if (!m) return null;
+  const suffix = m[1].toUpperCase();
+  return getCachedDevices().find(item => String(item.bleSuffix || '').toUpperCase() === suffix) || null;
 }
 
 async function bindDevice(sn) {
@@ -60,7 +69,7 @@ async function unbindDevice(sn) {
   return res;
 }
 
-// 收到硬件 auth_challenge 后计算离线 HMAC；本地无有效凭证时自动联网核验或首绑
+// 严格先绑后连：仅使用当前微信号已绑定的凭证计算 HMAC，不再触发自动绑定
 async function solveBleChallenge(sn, deviceEpoch, nonce) {
   let cred = getCachedCredential(sn);
 
@@ -69,11 +78,9 @@ async function solveBleChallenge(sn, deviceEpoch, nonce) {
     cred = getCachedCredential(sn);
   }
   if (!cred) {
-    const bindRes = await bindDevice(sn);
-    if (bindRes.code !== 0) {
-      throw new Error(bindRes.msg || '该设备未绑定到当前微信');
-    }
-    cred = bindRes.data;
+    const err = new Error('该设备尚未绑定到当前微信，请先前往「设置 → 我的设备」完成绑定后再连接');
+    err.code = 'NOT_BOUND';
+    throw err;
   }
 
   return {
@@ -91,7 +98,6 @@ function reportDailyActive(sn = '') {
   }).catch(() => {});
 }
 
-// 解析机身二维码内容（兼容纯 SN 或带 ?sn=XXXX 的小程序路径）
 function extractSnFromCode(raw) {
   const txt = String(raw || '').trim();
   const qMatch = txt.match(/[?&]sn=([A-Za-z0-9]{16,18})/i);
@@ -104,6 +110,7 @@ module.exports = {
   bootstrap,
   getCachedDevices,
   getCachedCredential,
+  findBoundByBleName,
   bindDevice,
   unbindDevice,
   solveBleChallenge,
