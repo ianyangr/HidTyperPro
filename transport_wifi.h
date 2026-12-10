@@ -9,7 +9,8 @@ public:
   TransportWifi();
   void configure();
   bool start(const DeviceConfig& cfg);
-  bool loop(); // True when maintenance closes and BLE can restart.
+  bool stop();
+  bool loop(); // True when the maintenance hotspot closes.
   bool active() const { return active_; }
   static void confirmBoot(bool healthy);
 
@@ -17,7 +18,7 @@ private:
   void receive(AsyncWebServerRequest*, uint8_t*, size_t len, size_t offset, size_t total);
   void complete(AsyncWebServerRequest*);
   void cancelUpload();
-  void stop();
+  void stopNetwork();
 
   DNSServer dns_;
   AsyncWebServer server_;

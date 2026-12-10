@@ -5,9 +5,9 @@
   "window": {
     "navigationStyle": "default",
     "navigationBarTitleText": "无线文字输入终端",
-    "navigationBarBackgroundColor": "#f4f5f7",
+    "navigationBarBackgroundColor": "#f4f6f9",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#f4f5f7"
+    "backgroundColor": "#f4f6f9"
   },
   "sitemapLocation": "sitemap.json"
 }

@@ -9,6 +9,12 @@ const RECENT_KEY = 'typer_recent_device_v3';
 const LEGACY_RECENT_KEY = 'typer_recent_device_v2';
 const ACK_RETRIES = 3;
 const STATE_TIMEOUT = 4000;
+const HOTSPOT_TIMEOUT = 8000;
+
+const HOTSPOT_ERRORS = {
+  start_failed: '热点开启失败，请重试',
+  reboot_pending: '固件已写入，设备即将重启'
+};
 
 const STOP_REASONS = {
   btn: '已通过机身物理键触发急停',
@@ -24,8 +30,33 @@ const STOP_REASONS = {
 };
 
 const MODE_LABELS = { word: '极速模式', win: 'GBK 通用', ascii: '纯英文' };
-const SPEED_LABELS = { 0: '极速模式', 1: '标准速度', 2: '稳健速度' };
+const SPEED_LABELS = { 0: '极速', 1: '标准速度', 2: '稳健速度' };
 const MODE_INDEX = { word: 0, win: 1, ascii: 2 };
+const MODE_OPTIONS = [
+  {
+    value: 'word',
+    name: '极速模式（Alt+X）',
+    settingLabel: '极速 Alt+X',
+    description: 'Word · 新版 WPS · Win11 记事本'
+  },
+  {
+    value: 'win',
+    name: '通用兼容（GBK）',
+    settingLabel: '通用 GBK',
+    description: 'Win7 / Win10 记事本 · Excel · 浏览器'
+  },
+  {
+    value: 'ascii',
+    name: '纯英文直通',
+    settingLabel: '纯英文',
+    description: '代码与标准 ASCII 字符'
+  }
+];
+const SPEED_OPTIONS = [
+  { name: '极速', description: 'Win10 / Win11 适用' },
+  { name: '标准', description: '均衡流畅 · 推荐' },
+  { name: '稳健', description: 'Win7 或低性能主机' }
+];
 const MODE_HINTS = {
   word: '切到英文输入，将电脑光标放到目标位置',
   win: '切到中文输入法的「英」状态（勿选 ENG），再定位光标',
@@ -41,7 +72,9 @@ Page({
   data: {
     dark: false,
     tab: 0,
-    openPop: '',
+    paramSheet: '',
+    modeOptions: MODE_OPTIONS,
+    speedOptions: SPEED_OPTIONS,
 
     // 蓝牙与 USB 状态
     bleConnected: false,
@@ -50,10 +83,14 @@ Page({
     pairingName: '',
     pairingSeconds: 0,
     mtu: 23,
+    deviceTx: -1,
     usbReady: false,
     capsLock: false,
     numLock: false,
-    statusText: '未连蓝牙',
+    statusText: '未连接',
+    hotspotState: 'unknown',
+    hotspotPending: false,
+    hotspotError: '',
     fwVer: '-',
     gbkReady: encoder.hasGbkTable(),
 
@@ -85,9 +122,17 @@ Page({
     progSnip: '准备发送...',
 
     // 设置
+    settingsSheet: '',
+    settingsTitles: {
+      preferences: '偏好设置',
+      devices: '我的绑定设备',
+      test: '输入环境自检',
+      firmware: '固件与升级'
+    },
     cfgMode: 'word',
     cfgModeIdx: 0,
     cfgTx: 0,
+    txLabels: ['2 dBm', '5 dBm', '11 dBm'],
     txHint: TX_HINTS[0],
     cfgPass: '',
     showPwd: false,
@@ -105,6 +150,9 @@ Page({
 
     // 云绑定设备列表 & 流量主广告预留
     boundDevices: [],
+    showBindSheet: false,
+    bindSn: '',
+    bindError: '',
     adBannerUnitId: ''
   },
 
@@ -190,6 +238,7 @@ Page({
     this.closed = true;
     clearTimeout(this.resetTimer);
     clearTimeout(this.toastTimer);
+    this.clearHotspotRequest();
     this.setKeepScreen(false);
     ble.onMessage = null;
     ble.onDisconnect = null;
@@ -199,15 +248,20 @@ Page({
   connectionLost(message) {
     const wasRunning = this.data.running;
     clearTimeout(this.stateTimer);
+    this.clearHotspotRequest();
     this.resetTyping();
     this.setData({
       bleConnected: false,
       serialNumber: '',
       fwVer: '-',
+      deviceTx: -1,
       usbReady: false,
       capsLock: false,
       numLock: false,
-      statusText: '未连蓝牙'
+      statusText: '未连接',
+      hotspotState: 'unknown',
+      hotspotPending: false,
+      hotspotError: ''
     });
     if (wasRunning) {
       this.showSendFeedback(this.typingSource, message || '蓝牙已断开，输入已停止');
@@ -226,7 +280,7 @@ Page({
   applyNavTheme(dark) {
     wx.setNavigationBarColor({
       frontColor: dark ? '#ffffff' : '#000000',
-      backgroundColor: dark ? '#0c0e12' : '#f4f5f7',
+      backgroundColor: dark ? '#0d0f14' : '#f4f6f9',
       fail() {}
     });
   },
@@ -248,30 +302,34 @@ Page({
   // ===== 导航与菜单 =====
   swTab(e) {
     const tab = Number(e.currentTarget.dataset.idx);
-    this.setData({ tab, openPop: '' });
+    this.setData({ tab, paramSheet: '', settingsSheet: '' }, this.scrollToTop);
   },
 
-  togglePop(e) {
-    const p = e.currentTarget.dataset.pop;
-    this.setData({ openPop: this.data.openPop === p ? '' : p });
+  scrollToTop() {
+    wx.pageScrollTo({ scrollTop: 0, duration: 0, fail() {} });
   },
 
-  closePopovers() {
-    if (this.data.openPop) this.setData({ openPop: '' });
+  openParamSheet(e) {
+    if (this.data.showBleSheet) return;
+    this.setData({ paramSheet: e.currentTarget.dataset.kind });
+  },
+
+  closeParamSheet() {
+    this.setData({ paramSheet: '' });
   },
 
   selectMode(e) {
     const mode = e.currentTarget.dataset.val;
     if (mode === 'win' && !encoder.hasGbkTable()) {
       this.showToast('当前版本未提供 GBK 模式', 'err');
-      this.setData({ openPop: '' });
+      this.closeParamSheet();
       return;
     }
     this.clearSendFeedback(this.data.tab === 1 ? 'file' : 'input');
     this.setData({
       mode,
       modeLabel: MODE_LABELS[mode],
-      openPop: '',
+      paramSheet: '',
       hintText: this.data.running ? this.data.hintText : MODE_HINTS[mode]
     });
     this.refreshAllEtas();
@@ -279,13 +337,13 @@ Page({
 
   selectSpeed(e) {
     const speed = Number(e.currentTarget.dataset.val);
-    this.setData({ speed, speedLabel: SPEED_LABELS[speed], openPop: '' });
+    this.setData({ speed, speedLabel: SPEED_LABELS[speed], paramSheet: '' });
     this.refreshAllEtas();
   },
 
   // ===== 蓝牙抽屉与连接 =====
   openBleSheet() {
-    this.setData({ showBleSheet: true, openPop: '' });
+    this.setData({ showBleSheet: true, paramSheet: '' });
     if (!this.connecting) this.startBleScan();
   },
 
@@ -394,7 +452,7 @@ Page({
       confirmText: '去绑定',
       cancelText: '取消',
       success: res => {
-        if (res.confirm) this.setData({ tab: 2, openPop: '' });
+        if (res.confirm) this.setData({ tab: 2, paramSheet: '', settingsSheet: 'devices' }, this.scrollToTop);
       }
     });
   },
@@ -510,6 +568,21 @@ Page({
 
   // ===== 处理 ESP32-S3 推送协议 =====
   handleDeviceMessage(d) {
+    const hotspotState = d.hotspot === 1 ? 'on' : (d.hotspot === 0 ? 'off' : '');
+    if (d.type === 'hotspot_state') {
+      if (hotspotState) this.setData({ hotspotState });
+      return;
+    }
+    if (d.type === 'hotspot_result') {
+      if (!this.hotspotRequest || this.hotspotRequest !== d.request) return;
+      this.clearHotspotRequest();
+      this.setData({
+        hotspotState: hotspotState || 'unknown',
+        hotspotPending: false,
+        hotspotError: d.reason ? (HOTSPOT_ERRORS[d.reason] || '热点切换失败，请重试') : ''
+      });
+      return;
+    }
     if (d.type === 'ack') {
       if (this.data.running && d.job === this.job && this.pending &&
           this.pending.frame.cmd === 'chunk' && d.seq === this.curIdx) this.chunkAcknowledged();
@@ -523,6 +596,8 @@ Page({
       numLock: !!d.num,
       statusText: d.usb ? 'USB 就绪' : '未接电脑'
     };
+    if (hotspotState) patch.hotspotState = hotspotState;
+    else if (d.type === 'state') patch.hotspotState = 'unsupported';
     if (d.usb && this.data.sendFeedback.type === 'usb') patch.sendFeedback = {};
     if (d.ver) patch.fwVer = 'v' + d.ver;
     if (this.connectedId && this.data.bleConnected && typeof d.ssid === 'string' &&
@@ -532,7 +607,8 @@ Page({
     }
     if (typeof d.sn === 'string' && /^[A-Z0-9]{16,18}$/.test(d.sn)) patch.serialNumber = d.sn;
     if (d.tx !== undefined) {
-      patch.cfgTx = Number(d.tx);
+      patch.deviceTx = Number(d.tx);
+      patch.cfgTx = patch.deviceTx;
       patch.txHint = TX_HINTS[patch.cfgTx] || '';
     }
     if (!d.active && d.mode in MODE_INDEX && d.type !== 'cfg_error') {
@@ -558,6 +634,7 @@ Page({
       if (this.data.running && d.job === this.job) this.reconcileJob(d);
     } else if (d.type === 'cfg_saved') {
       this.setData({ cfgPass: '' });
+      if (this.data.settingsSheet === 'preferences') this.closeSettingsSheet();
       this.showToast('设置已保存', 'ok');
     } else if (d.type === 'cfg_error') {
       this.showToast(STOP_REASONS[d.reason] || '设置保存失败，请检查密码', 'err');
@@ -713,7 +790,6 @@ Page({
     if (this.data.running) {
       return this.showToast('正在输入中，请先停止当前任务', 'err');
     }
-    this.setData({ openPop: '' });
     try {
       wx.showLoading({ title: '读取文档中...', mask: true });
       const parsed = await fileParser.pickAndParseFile();
@@ -744,16 +820,30 @@ Page({
 
   loadFileToEditor() {
     const fileText = this.fileText;
-    if (!fileText) return;
-    this.clearSendFeedback('input');
-    const len = Array.from(fileText).length;
-    this.setData({
-      text: fileText,
-      charCount: len,
-      etaText: this.formatEta(len, this.data.speed),
-      tab: 0,
-      openPop: ''
-    });
+    if (!fileText || this.data.running) return;
+
+    const load = () => {
+      this.clearSendFeedback('input');
+      const len = Array.from(fileText).length;
+      this.setData({
+        text: fileText,
+        charCount: len,
+        etaText: this.formatEta(len, this.data.speed),
+        tab: 0,
+        paramSheet: ''
+      }, this.scrollToTop);
+    };
+
+    if (this.data.text.trim() && this.data.text !== fileText) {
+      wx.showModal({
+        title: '替换编辑区文字？',
+        content: '转入文档会替换当前输入页的文字。',
+        confirmText: '替换',
+        success: res => { if (res.confirm) load(); }
+      });
+    } else {
+      load();
+    }
   },
 
   // ===== 平滑进度与公用发送引擎 =====
@@ -874,12 +964,9 @@ Page({
     this.track({ cmd: 'start', mode, speed }, 3000);
   },
 
-  startSend() {
-    this.beginTyping(this.data.text, 'input');
-  },
-
-  startFileSend() {
-    this.beginTyping(this.fileText, 'file');
+  startFromTab(e) {
+    const { source } = e.currentTarget.dataset;
+    this.beginTyping(source === 'file' ? this.fileText : this.data.text, source);
   },
 
   startAcknowledged() {
@@ -993,15 +1080,30 @@ Page({
 
   testEnvironment() {
     if (this.data.running) return;
-    wx.showModal({
-      title: '输入环境自检',
-      content: '在电脑上打开空白文档，将光标放入文档并切到英文输入。测试将输入 abc123。',
-      confirmText: '发送测试',
-      success: res => { if (res.confirm) this.beginTyping('abc123', 'test'); }
-    });
+    this.setData({ settingsSheet: 'test' });
+  },
+
+  sendEnvironmentTest() {
+    if (this.data.settingsSheet !== 'test') return;
+    this.closeSettingsSheet();
+    this.beginTyping('abc123', 'test');
   },
 
   // ===== 设置页 =====
+  openSettingsSheet(e) {
+    const { kind } = e.currentTarget.dataset;
+    this.setData({ settingsSheet: kind });
+    if (kind === 'firmware' && this.data.bleConnected && this.data.hotspotState !== 'unsupported') {
+      ble.sendJson({ cmd: 'hotspot_state' }).catch(() => {});
+    }
+  },
+
+  closeSettingsSheet() {
+    const { settingsSheet } = this.data;
+    this.setData({ settingsSheet: '', showPwd: false });
+    if (settingsSheet === 'preferences') wx.hideKeyboard({ fail() {} });
+  },
+
   setCfgMode(e) {
     this.setData({
       cfgMode: e.currentTarget.dataset.val,
@@ -1022,8 +1124,38 @@ Page({
     this.setData({ showPwd: !this.data.showPwd });
   },
 
+  copySerialNumber() {
+    const { serialNumber } = this.data;
+    if (serialNumber) wx.setClipboardData({ data: serialNumber });
+  },
+
+  clearHotspotRequest() {
+    clearTimeout(this.hotspotTimer);
+    this.hotspotRequest = null;
+  },
+
+  toggleHotspot() {
+    const { bleConnected, hotspotState, hotspotPending } = this.data;
+    if (!bleConnected || hotspotPending || (hotspotState !== 'off' && hotspotState !== 'on')) return;
+
+    const request = (this.hotspotRequestId || 0) % 0xffffffff + 1;
+    this.hotspotRequestId = request;
+    this.hotspotRequest = request;
+    this.setData({ hotspotPending: true, hotspotError: '' });
+
+    const fail = message => {
+      if (this.hotspotRequest !== request) return;
+      this.clearHotspotRequest();
+      this.setData({ hotspotPending: false, hotspotError: message });
+      ble.sendJson({ cmd: 'hotspot_state' }).catch(() => {});
+    };
+    this.hotspotTimer = setTimeout(() => fail('未收到开关确认，请以当前热点状态为准'), HOTSPOT_TIMEOUT);
+    ble.sendJson({ cmd: 'hotspot', request, enabled: hotspotState === 'off' })
+      .catch(() => fail('未能发送开关指令，请重试'));
+  },
+
   saveCfg() {
-    if (!this.data.bleConnected) return this.showToast('请先连接蓝牙设备', 'err');
+    if (!this.data.bleConnected) return this.showToast('请到「输入」或「文件」页连接蓝牙', 'err');
     if (this.data.running) return this.showToast('请先结束当前输入任务', 'err');
     const pass = this.data.cfgPass.trim();
     if (pass && !/^[ -~]{8,63}$/.test(pass)) {
@@ -1055,18 +1187,29 @@ Page({
   },
 
   manualBindDevice() {
-    wx.showModal({
-      title: '手动绑定设备',
-      editable: true,
-      placeholderText: '机身上的 16–18 位序列号',
-      confirmText: '绑定',
-      success: res => {
-        if (!res.confirm) return;
-        const sn = cloudAuth.extractSnFromCode(res.content);
-        if (!sn) return this.showToast('请输入正确的 16–18 位序列号', 'err');
-        this.bindBySn(sn);
-      }
-    });
+    if (this.data.showBindSheet) return;
+    this.setData({ showBindSheet: true, bindSn: '', bindError: '', paramSheet: '' });
+  },
+
+  closeBindSheet() {
+    this.setData({ showBindSheet: false, bindSn: '', bindError: '' });
+    wx.hideKeyboard({ fail() {} });
+  },
+
+  onBindSnInput(e) {
+    this.setData({ bindSn: e.detail.value, bindError: '' });
+  },
+
+  submitManualBind(e) {
+    if (!this.data.showBindSheet || this.data.showBleSheet) return;
+    const value = e && e.detail && e.detail.value;
+    const sn = cloudAuth.extractSnFromCode(typeof value === 'string' ? value : this.data.bindSn);
+    if (!sn) {
+      this.setData({ bindError: '请输入正确的 16–18 位序列号' });
+      return;
+    }
+    this.closeBindSheet();
+    return this.bindBySn(sn);
   },
 
   async bindBySn(sn) {

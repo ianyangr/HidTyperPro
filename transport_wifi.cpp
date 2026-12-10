@@ -14,7 +14,7 @@ static constexpr char OTA_PUBLIC_KEY[] = "";
 #endif
 
 namespace {
-constexpr uint32_t WINDOW_MS = 5 * 60 * 1000;
+constexpr uint32_t WINDOW_MS = 10 * 60 * 1000;
 constexpr uint32_t UPLOAD_IDLE_MS = 15000;
 constexpr auto LOG_TAG = "typer-ota";
 
@@ -57,6 +57,9 @@ void TransportWifi::confirmBoot(bool healthy) {
 TransportWifi::TransportWifi() : server_(80) {}
 
 void TransportWifi::configure() {
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_OFF);
+
   server_.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
     auto* response = req->beginResponse(200, "text/html; charset=utf-8", WEB_UI_HTML);
     response->addHeader("Cache-Control", "no-store");
@@ -180,7 +183,19 @@ void TransportWifi::complete(AsyncWebServerRequest* req) {
   req->send(status, "text/plain; charset=utf-8", message);
 }
 
-void TransportWifi::stop() {
+bool TransportWifi::stop() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (rebootPending_) return false;
+    if (!active_) return true;
+    active_ = false;
+    cancelUpload();
+  }
+  stopNetwork();
+  return true;
+}
+
+void TransportWifi::stopNetwork() {
   dns_.stop();
   server_.end();
   WiFi.softAPdisconnect(true);
@@ -201,7 +216,7 @@ bool TransportWifi::loop() {
       cancelUpload();
     }
   }
-  if (close) stop();
+  if (close) stopNetwork();
   else dns_.processNextRequest();
   if (reboot) ESP.restart();
   return close;

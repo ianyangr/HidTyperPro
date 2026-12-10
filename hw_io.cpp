@@ -3,15 +3,14 @@
 #include <esp_task_wdt.h>
 
 namespace {
-constexpr uint32_t DEBOUNCE_MS = 25, DOUBLE_MS = 400, CREDENTIALS_MS = 2000, RESET_MS = 8000;
+constexpr uint32_t DEBOUNCE_MS = 25, CREDENTIALS_MS = 2000, RESET_MS = 8000;
 }
 
 HwIo::HwIo() : rgb_(RGB_COUNT, PIN_RGB, NEO_GRB + NEO_KHZ800) {}
 
-bool HwIo::begin(std::function<bool(uint32_t)> onShortPress, ButtonCallback onDoublePress,
+bool HwIo::begin(std::function<void(uint32_t)> onShortPress,
                  ButtonCallback onCredentials, ButtonCallback onReset) {
   onShortPress_ = std::move(onShortPress);
-  onDoublePress_ = std::move(onDoublePress);
   onCredentials_ = std::move(onCredentials);
   onReset_ = std::move(onReset);
   pinMode(PIN_BTN, INPUT_PULLUP);
@@ -60,22 +59,14 @@ void HwIo::pollButton() {
     } else if (!resetTriggered_) {
       const uint32_t held = now - downAt_;
       if (held >= CREDENTIALS_MS) {
-        clickPending_ = false;
         if (onCredentials_) onCredentials_();
-      } else if (onShortPress_ && onShortPress_(downAt_)) {
-        clickPending_ = false;
-      } else if (clickPending_ && now - lastClick_ <= DOUBLE_MS) {
-        clickPending_ = false;
-        if (onDoublePress_) onDoublePress_();
-      } else {
-        clickPending_ = true;
-        lastClick_ = now;
+      } else if (onShortPress_) {
+        onShortPress_(downAt_);
       }
     }
   }
   if (btnLow_ && low && !resetTriggered_ && now - downAt_ >= RESET_MS) {
     resetTriggered_ = true;
-    clickPending_ = false;
     if (onReset_) onReset_();
   }
 }

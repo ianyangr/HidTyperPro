@@ -9,7 +9,6 @@ CmdRouter cmdRouter;
 TransportWifi wifiTransport;
 TransportBle bleTransport;
 
-static bool maintenanceRequested = false;
 static bool initialized = false;
 static uint32_t restartAt = 0, retryBleAt = 0;
 
@@ -55,16 +54,16 @@ void pollSerialProvision() {
 void setup() {
   Serial.begin(115200);
   const bool configReady = secMgr.begin();
-  cmdRouter.begin(hidEngine, secMgr, bleTransport);
+  wifiTransport.configure();
+  cmdRouter.begin(hidEngine, secMgr, bleTransport, wifiTransport);
   const bool hardwareReady = hwIo.begin(
     [](uint32_t pressedAt) {
       if (hidEngine.isActive()) {
         hidEngine.abort("btn", true);
-        return true;
+      } else {
+        bleTransport.confirmPairing(pressedAt);
       }
-      return bleTransport.confirmPairing(pressedAt);
     },
-    []() { maintenanceRequested = true; },
     []() { if (initialized) secMgr.printCredentials(); },
     []() {
       hidEngine.abort("btn", true);
@@ -80,7 +79,6 @@ void setup() {
     [](const char* event, const char* reason) { cmdRouter.publishState(event, reason); },
     []() { hwIo.triggerErrorFlash(); }
   );
-  wifiTransport.configure();
   bleTransport.configure(secMgr,
     []() { cmdRouter.publishState(); },
     []() { hidEngine.abort("ble_lost", true); },
@@ -102,19 +100,8 @@ void loop() {
   hwIo.loop(bleTransport.waitingForConfirmation() ? LedMode::PAIRING : hidEngine.currentLedMode());
   if (restartAt && (!hidEngine.isBusy() || int32_t(now - restartAt) >= 0)) ESP.restart();
 
-  if (maintenanceRequested) {
-    maintenanceRequested = false;
-    if (initialized && !wifiTransport.active() && !hidEngine.isBusy()) {
-      if (!bleTransport.end() || !wifiTransport.start(secMgr.config())) {
-        retryBleAt = now + 1000;
-        hwIo.triggerErrorFlash();
-      } else {
-        retryBleAt = 0;
-      }
-    }
-  }
-  if (wifiTransport.loop()) retryBleAt = now;
-  if (retryBleAt && !wifiTransport.active() && int32_t(now - retryBleAt) >= 0) {
+  if (wifiTransport.loop()) cmdRouter.publishHotspotState();
+  if (retryBleAt && int32_t(now - retryBleAt) >= 0) {
     retryBleAt = bleTransport.begin() ? 0 : now + 1000;
   }
   bleTransport.loop();

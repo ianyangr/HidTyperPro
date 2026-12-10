@@ -8,7 +8,7 @@ public:
   using ButtonCallback = std::function<void()>;
 
   HwIo();
-  bool begin(std::function<bool(uint32_t)> onShortPress, ButtonCallback onDoublePress,
+  bool begin(std::function<void(uint32_t)> onShortPress,
              ButtonCallback onCredentials, ButtonCallback onReset);
   void loop(LedMode mode);
   void triggerErrorFlash(uint32_t durationMs = 1200);
@@ -20,10 +20,10 @@ private:
   void updateLed(LedMode mode);
 
   Adafruit_NeoPixel rgb_;
-  std::function<bool(uint32_t)> onShortPress_;
-  ButtonCallback onDoublePress_, onCredentials_, onReset_;
-  uint32_t sampledAt_ = 0, downAt_ = 0, lastClick_ = 0;
-  bool sampledLow_ = false, btnLow_ = false, clickPending_ = false, resetTriggered_ = false;
+  std::function<void(uint32_t)> onShortPress_;
+  ButtonCallback onCredentials_, onReset_;
+  uint32_t sampledAt_ = 0, downAt_ = 0;
+  bool sampledLow_ = false, btnLow_ = false, resetTriggered_ = false;
   bool watchdogReady_ = false, resetColor_ = false;
   bool errorFlash_ = false;
   uint32_t errorEnds_ = 0, lastLed_ = 0;

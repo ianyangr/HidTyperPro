@@ -1,500 +1,614 @@
-<view class="app {{dark ? 'dark' : ''}}" bindtap="closePopovers">
-  <!-- 顶部毛玻璃 Toast -->
+<template name="parameters">
+  <view class="param-grid">
+    <button class="control param-card" bindtap="openParamSheet" data-kind="mode" hover-class="pressed">
+      <view class="param-meta">
+        <text class="param-label">输入模式</text>
+        <text class="param-value">{{modeLabel}}</text>
+      </view>
+      <view class="ico ico-chevron"></view>
+    </button>
+    <button class="control param-card" bindtap="openParamSheet" data-kind="speed" hover-class="pressed">
+      <view class="param-meta">
+        <text class="param-label">录入速度</text>
+        <text class="param-value">{{speedLabel}}</text>
+      </view>
+      <view class="ico ico-chevron"></view>
+    </button>
+  </view>
+</template>
+
+<template name="notice">
+  <view class="notice {{variant}}">
+    <view class="ico {{variant === 'warning' ? 'ico-warning' : 'ico-info'}}"></view>
+    <text>{{message}}</text>
+  </view>
+</template>
+
+<template name="typing-action">
+  <block wx:if="{{!morphActive}}">
+    <template wx:if="{{noticeText}}" is="notice" data="{{message: noticeText, variant: noticeError ? 'error' : ''}}"/>
+    <button
+      class="control btn-primary"
+      bindtap="startFromTab"
+      data-source="{{source}}"
+      hover-class="pressed"
+    >
+      <view class="ico ico-play"></view>
+      <text>{{source === 'file' ? '开始输入文档' : '开始输入'}}</text>
+    </button>
+  </block>
+  <view class="run-card" wx:else>
+    <view class="run-head">
+      <text class="run-label">{{progSnip}}</text>
+      <text class="run-percent num {{paused ? 'paused' : (progDone ? 'done' : '')}}">{{progressInt}}%</text>
+    </view>
+    <view class="progress-track">
+      <view
+        class="progress-fill {{paused ? 'paused' : (progDone ? 'done' : '')}}"
+        style="{{'width: ' + progressPct + '%;'}}"
+      ></view>
+    </view>
+    <view class="run-actions" wx:if="{{running}}">
+      <button class="control btn-soft {{paused ? 'resume' : ''}}" bindtap="togglePause" hover-class="pressed">
+        {{paused ? '继续输入' : '暂停'}}
+      </button>
+      <button class="control btn-soft danger" bindtap="stopSend" hover-class="pressed">停止</button>
+    </view>
+  </view>
+</template>
+
+<view class="app {{dark ? 'dark' : ''}}">
   <view class="toast {{toastShow ? 'show' : ''}} {{toastType}}">
     <view class="toast-dot"></view>
     <text>{{toastMsg}}</text>
   </view>
 
   <view class="shell">
-    <!-- 1. 极简顶部状态栏 -->
-    <view class="topbar">
-      <view class="status-cluster">
-        <view
-          class="usb-pill {{bleConnected && usbReady ? 'ok' : (bleConnected ? 'ble' : '')}}"
-          catchtap="openBleSheet"
+    <view class="status-bar" wx:if="{{tab !== 2 || (bleConnected && (capsLock || numLock))}}">
+      <view class="status-tools">
+        <button
+          wx:if="{{tab !== 2}}"
+          class="control icon-pill theme-btn"
+          aria-label="{{dark ? '切换浅色模式' : '切换深色模式'}}"
+          bindtap="toggleTheme"
+          hover-class="pressed"
         >
-          <view class="usb-dot"></view>
-          <text>{{statusText}}</text>
-        </view>
-        <view class="led-chip {{capsLock ? 'on' : ''}}">CAPS</view>
-        <view class="led-chip {{numLock ? 'on' : ''}}">NUM</view>
+          <view class="ico {{dark ? 'ico-sun' : 'ico-moon'}}"></view>
+        </button>
+        <text class="led-tag" wx:if="{{bleConnected && capsLock}}">CAPS</text>
+        <text class="led-tag" wx:if="{{bleConnected && numLock}}">NUM</text>
       </view>
-
-      <view class="top-actions">
-        <view class="ble-btn" catchtap="openBleSheet">
-          <text>{{bleConnected ? bleName : '连接蓝牙'}}</text>
-        </view>
-        <view class="theme-btn" catchtap="toggleTheme">
-          <text>{{dark ? '☀' : '☾'}}</text>
+      <view class="connection-tools" wx:if="{{tab !== 2}}">
+        <button
+          class="control bluetooth-btn"
+          aria-label="{{bleConnected ? '已连接 ' + bleName + '，点击管理蓝牙设备' : '连接蓝牙设备'}}"
+          bindtap="openBleSheet"
+          hover-class="pressed"
+        >
+          <view class="icon-pill bluetooth-indicator">
+            <view class="ico ico-bluetooth"></view>
+            <view class="connection-mark {{bleConnected ? 'connected' : ''}}">
+              <view class="ico {{bleConnected ? 'ico-check' : 'ico-add'}}"></view>
+            </view>
+          </view>
+        </button>
+        <view
+          class="icon-pill usb-indicator {{bleConnected ? (usbReady ? 'ready' : 'waiting') : ''}}"
+          aria-role="img"
+          aria-label="{{bleConnected ? statusText : 'USB 状态未知，请先连接蓝牙'}}"
+        >
+          <view class="ico ico-usb"></view>
+          <view class="connection-mark connected" wx:if="{{bleConnected && usbReady}}">
+            <view class="ico ico-check"></view>
+          </view>
+          <view class="connection-mark unavailable" wx:else>
+            <view class="ico ico-cross"></view>
+          </view>
         </view>
       </view>
     </view>
 
-    <!-- ==================== 视图 0：输入 ==================== -->
     <view class="view {{tab === 0 ? 'active' : ''}}">
-      <view class="card canvas-card">
+      <view class="card editor-card">
         <textarea
-          class="canvas-editor"
+          class="editor-area"
           value="{{text}}"
           maxlength="60000"
           cursor-spacing="24"
           placeholder="输入或粘贴文字"
-          placeholder-class="editor-ph"
+          placeholder-class="editor-placeholder"
           bindinput="onTextInput"
-          hidden="{{showBleSheet}}"
+          hidden="{{tab !== 0 || showBleSheet || showBindSheet || !!paramSheet}}"
         />
-        <view class="canvas-editor editor-ph" wx:if="{{showBleSheet}}">{{text || '选择蓝牙设备中...'}}</view>
-
-        <!-- 独立字数与耗时行 -->
-        <view class="editor-meta">
-          <text class="stat-text num">{{charCount}} 字 · 预计 {{etaText}}</text>
-          <text class="clear-btn" wx:if="{{charCount > 0}}" catchtap="clearText">清空</text>
-        </view>
-
-        <!-- 下拉选择与粘贴工具栏 -->
-        <view class="canvas-toolbar">
-          <view class="tool-left">
-            <view class="chip-anchor">
-              <view class="micro-chip {{openPop === 'mode' ? 'open' : ''}}" catchtap="togglePop" data-pop="mode">
-                <text>{{modeLabel}}</text>
-                <text class="caret">▾</text>
-              </view>
-              <view class="popover {{openPop === 'mode' ? 'open' : ''}}" catchtap="noop">
-                <view class="pop-item {{mode === 'word' ? 'active' : ''}}" bindtap="selectMode" data-val="word">
-                  <view class="pop-main">
-                    <text class="pop-name">极速模式 (Alt+X)</text>
-                    <text class="pop-desc">Word · 新版WPS · Win11记事本</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-                <view class="pop-item {{mode === 'win' ? 'active' : ''}}" bindtap="selectMode" data-val="win">
-                  <view class="pop-main">
-                    <text class="pop-name">通用兼容 (GBK)</text>
-                    <text class="pop-desc">Win7/10记事本 · Excel · 浏览器</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-                <view class="pop-item {{mode === 'ascii' ? 'active' : ''}}" bindtap="selectMode" data-val="ascii">
-                  <view class="pop-main">
-                    <text class="pop-name">纯英文直通</text>
-                    <text class="pop-desc">代码与标准 ASCII 字符</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-              </view>
-            </view>
-
-            <view class="chip-anchor">
-              <view class="micro-chip {{openPop === 'speed' ? 'open' : ''}}" catchtap="togglePop" data-pop="speed">
-                <text>{{speedLabel}}</text>
-                <text class="caret">▾</text>
-              </view>
-              <view class="popover sm {{openPop === 'speed' ? 'open' : ''}}" catchtap="noop">
-                <view class="pop-item {{speed === 0 ? 'active' : ''}}" bindtap="selectSpeed" data-val="0">
-                  <view class="pop-main">
-                    <text class="pop-name">极速</text>
-                    <text class="pop-desc">Win10 / Win11 适用</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-                <view class="pop-item {{speed === 1 ? 'active' : ''}}" bindtap="selectSpeed" data-val="1">
-                  <view class="pop-main">
-                    <text class="pop-name">标准</text>
-                    <text class="pop-desc">均衡流畅 · 推荐</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-                <view class="pop-item {{speed === 2 ? 'active' : ''}}" bindtap="selectSpeed" data-val="2">
-                  <view class="pop-main">
-                    <text class="pop-name">稳健</text>
-                    <text class="pop-desc">Win7 或低性能主机</text>
-                  </view>
-                  <text class="pop-check">✓</text>
-                </view>
-              </view>
-            </view>
+        <view
+          class="editor-area editor-preview"
+          wx:if="{{tab === 0 && (showBleSheet || showBindSheet || paramSheet)}}"
+        ><text class="{{text ? '' : 'editor-placeholder'}}">{{text || '输入或粘贴文字'}}</text></view>
+        <view class="editor-footer">
+          <text class="editor-stat num">
+            <text class="stat-value">{{charCount}}</text> 字 · 预计 <text class="stat-value">{{etaText}}</text>
+          </text>
+          <view class="editor-ops">
+            <button class="control mini-pill" wx:if="{{charCount}}" bindtap="clearText" hover-class="pressed">
+              清空
+            </button>
+            <button class="control mini-pill primary" bindtap="pasteClipboard" hover-class="pressed">
+              <view class="ico ico-paste"></view>
+              <text>粘贴</text>
+            </button>
           </view>
-
-          <view class="micro-chip paste-chip" catchtap="pasteClipboard">
-            <text>粘贴</text>
-          </view>
-        </view>
-
-        <!-- 操作按钮与下方细线条进度区 -->
-        <view class="action-dock">
-          <view class="cta-row" wx:if="{{!morphActive}}">
-            <view class="btn-start" bindtap="startSend">
-              <text>开始</text>
-            </view>
-          </view>
-
-          <view class="ctrl-row" wx:if="{{running}}">
-            <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
-              <text>{{paused ? '继续输入' : '暂停'}}</text>
-            </view>
-            <view class="ctrl-btn stop" hover-class="ctrl-hover" bindtap="stopSend">
-              <text>停止</text>
-            </view>
-          </view>
-
-          <view class="prog-panel" wx:if="{{morphActive}}">
-            <view class="prog-meta">
-              <text class="prog-snip">{{progSnip}}</text>
-              <text class="prog-pct num {{paused ? 'paused' : (progDone ? 'done' : '')}}">{{progressInt}}%</text>
-            </view>
-            <view class="thin-track">
-              <view
-                class="thin-fill {{paused ? 'paused' : (progDone ? 'done' : '')}}"
-                style="width: {{progressPct}}%;"
-              ></view>
-            </view>
-          </view>
-
-          <view
-            class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
-            wx:if="{{!morphActive && sendFeedback.source === 'input'}}"
-          >{{sendFeedback.text}}</view>
-          <view class="hint-line" wx:elif="{{!morphActive && usbReady && charCount > 0}}">{{hintText}}</view>
         </view>
       </view>
+      <template is="parameters" data="{{modeLabel, speedLabel}}"/>
+      <template
+        is="typing-action"
+        data="{{
+          source: 'input',
+          morphActive, running, paused, progDone, progSnip, progressInt, progressPct,
+          noticeText: sendFeedback.source === 'input' ? sendFeedback.text : (usbReady && charCount ? hintText : ''),
+          noticeError: sendFeedback.source === 'input' && sendFeedback.type
+        }}"
+      />
     </view>
 
-    <!-- ==================== 视图 1：文件 ==================== -->
     <view class="view {{tab === 1 ? 'active' : ''}}">
-      <view class="card file-card">
-        <!-- 未选文件态 -->
-        <view class="upload-zone" hover-class="upload-zone-hover" wx:if="{{!fileName}}" bindtap="chooseWechatFile">
-          <view class="upload-icon"></view>
-          <text class="upload-title">从微信聊天选文件</text>
-          <text class="upload-sub">TXT / DOCX · 仅在手机本地读取</text>
+      <block wx:if="{{!fileName}}">
+        <view class="card">
+          <button class="control upload-zone" bindtap="chooseWechatFile" hover-class="upload-pressed">
+            <view class="upload-symbol"><view class="ico ico-upload"></view></view>
+            <text class="upload-title">从微信聊天选择文件</text>
+            <text class="upload-sub">单次最多 5 MB、30,000 字</text>
+            <view class="format-tags">
+              <text class="format-tag">TXT</text>
+              <text class="format-tag">DOCX</text>
+              <text class="format-tag safe">仅本地解析</text>
+            </view>
+          </button>
+          <text class="file-tip">可先把文件发给微信「文件传输助手」</text>
         </view>
-        <view
-          class="hint-line hint-error"
-          wx:if="{{!fileName && sendFeedback.source === 'file'}}"
-        >{{sendFeedback.text}}</view>
-        <view class="hint-line" wx:elif="{{!fileName}}">文件还没发到微信？先发给「文件传输助手」</view>
-
-        <!-- 已选文件态：纯文件卡片展示 -->
-        <view wx:if="{{fileName}}">
-          <view class="file-box">
-            <view class="file-badge {{fileExt === 'DOCX' ? 'docx' : ''}}">{{fileExt}}</view>
-            <view class="file-info">
+        <template
+          wx:if="{{sendFeedback.source === 'file'}}"
+          is="notice"
+          data="{{message: sendFeedback.text, variant: 'error'}}"
+        />
+      </block>
+      <block wx:else>
+        <view class="card">
+          <view class="file-row">
+            <view class="file-ext {{fileExt === 'DOCX' ? 'docx' : ''}}">{{fileExt}}</view>
+            <view class="file-meta">
               <text class="file-name">{{fileName}}</text>
               <text class="file-sub num">{{fileSizeText}} · {{fileCharCount}} 字 · 预计 {{fileEtaText}}</text>
             </view>
-            <view class="file-remove" hover-class="ctrl-hover" catchtap="clearFile">✕</view>
           </view>
-
-          <view class="file-warn" wx:if="{{fileCharCount > 15000}}">
-            输入期间手机屏幕将保持常亮
-          </view>
-
-          <!-- 模式、速度与重选工具栏 -->
-          <view class="canvas-toolbar file-toolbar">
-            <view class="tool-left">
-              <view class="chip-anchor">
-                <view
-                  class="micro-chip {{openPop === 'fileMode' ? 'open' : ''}}"
-                  catchtap="togglePop"
-                  data-pop="fileMode"
-                >
-                  <text>{{modeLabel}}</text>
-                  <text class="caret">▾</text>
-                </view>
-                <view class="popover {{openPop === 'fileMode' ? 'open' : ''}}" catchtap="noop">
-                  <view class="pop-item {{mode === 'word' ? 'active' : ''}}" bindtap="selectMode" data-val="word">
-                    <view class="pop-main">
-                      <text class="pop-name">极速模式 (Alt+X)</text>
-                      <text class="pop-desc">Word · 新版WPS · Win11记事本</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                  <view class="pop-item {{mode === 'win' ? 'active' : ''}}" bindtap="selectMode" data-val="win">
-                    <view class="pop-main">
-                      <text class="pop-name">通用兼容 (GBK)</text>
-                      <text class="pop-desc">Win7/10记事本 · Excel · 浏览器</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                  <view class="pop-item {{mode === 'ascii' ? 'active' : ''}}" bindtap="selectMode" data-val="ascii">
-                    <view class="pop-main">
-                      <text class="pop-name">纯英文直通</text>
-                      <text class="pop-desc">代码与标准 ASCII 字符</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                </view>
-              </view>
-
-              <view class="chip-anchor">
-                <view
-                  class="micro-chip {{openPop === 'fileSpeed' ? 'open' : ''}}"
-                  catchtap="togglePop"
-                  data-pop="fileSpeed"
-                >
-                  <text>{{speedLabel}}</text>
-                  <text class="caret">▾</text>
-                </view>
-                <view class="popover sm {{openPop === 'fileSpeed' ? 'open' : ''}}" catchtap="noop">
-                  <view class="pop-item {{speed === 0 ? 'active' : ''}}" bindtap="selectSpeed" data-val="0">
-                    <view class="pop-main">
-                      <text class="pop-name">极速</text>
-                      <text class="pop-desc">Win10 / Win11 适用</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                  <view class="pop-item {{speed === 1 ? 'active' : ''}}" bindtap="selectSpeed" data-val="1">
-                    <view class="pop-main">
-                      <text class="pop-name">标准</text>
-                      <text class="pop-desc">均衡流畅 · 推荐</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                  <view class="pop-item {{speed === 2 ? 'active' : ''}}" bindtap="selectSpeed" data-val="2">
-                    <view class="pop-main">
-                      <text class="pop-name">稳健</text>
-                      <text class="pop-desc">Win7 或低性能主机</text>
-                    </view>
-                    <text class="pop-check">✓</text>
-                  </view>
-                </view>
-              </view>
+          <view class="file-ops" wx:if="{{!running}}">
+            <button class="control text-btn" bindtap="loadFileToEditor">转入编辑修改</button>
+            <view class="inline-actions">
+              <button class="control text-btn muted" bindtap="chooseWechatFile">重选</button>
+              <button class="control text-btn danger" bindtap="clearFile">移除</button>
             </view>
-
-            <view class="micro-chip paste-chip" catchtap="chooseWechatFile">
-              <text>重选</text>
-            </view>
-          </view>
-
-          <!-- 操作按钮与下方细线条进度区 -->
-          <view class="action-dock">
-            <view class="cta-row" wx:if="{{!morphActive}}">
-              <view class="btn-start" bindtap="startFileSend">
-                <text>开始</text>
-              </view>
-            </view>
-
-            <view class="ctrl-row" wx:if="{{running}}">
-              <view class="ctrl-btn {{paused ? 'resume' : ''}}" hover-class="ctrl-hover" bindtap="togglePause">
-                <text>{{paused ? '继续输入' : '暂停'}}</text>
-              </view>
-              <view class="ctrl-btn stop" hover-class="ctrl-hover" bindtap="stopSend">
-                <text>停止</text>
-              </view>
-            </view>
-
-            <view class="prog-panel" wx:if="{{morphActive}}">
-              <view class="prog-meta">
-                <text class="prog-snip">{{progSnip}}</text>
-                <text class="prog-pct num {{paused ? 'paused' : (progDone ? 'done' : '')}}">{{progressInt}}%</text>
-              </view>
-              <view class="thin-track">
-                <view
-                  class="thin-fill {{paused ? 'paused' : (progDone ? 'done' : '')}}"
-                  style="width: {{progressPct}}%;"
-                ></view>
-              </view>
-            </view>
-
-            <view
-              class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
-              wx:if="{{!morphActive && sendFeedback.source === 'file'}}"
-            >{{sendFeedback.text}}</view>
-            <view class="hint-line" wx:elif="{{!morphActive && usbReady}}">{{hintText}}</view>
           </view>
         </view>
-      </view>
+        <template
+          wx:if="{{fileCharCount > 15000 && !morphActive && sendFeedback.source !== 'file'}}"
+          is="notice"
+          data="{{message: '输入期间手机屏幕将保持常亮', variant: 'warning'}}"
+        />
+        <template is="parameters" data="{{modeLabel, speedLabel}}"/>
+        <template
+          is="typing-action"
+          data="{{
+            source: 'file',
+            morphActive, running, paused, progDone, progSnip, progressInt, progressPct,
+            noticeText: sendFeedback.source === 'file' ? sendFeedback.text : (usbReady ? hintText : ''),
+            noticeError: sendFeedback.source === 'file' && sendFeedback.type
+          }}"
+        />
+      </block>
     </view>
 
-    <!-- ==================== 视图 2：设置 ==================== -->
     <view class="view {{tab === 2 ? 'active' : ''}}">
-      <view class="card">
-        <view class="card-hd">
-          <text class="card-title">设备设置</text>
-        </view>
-
-        <view class="field">
-          <text class="field-lbl">默认输入模式</text>
-          <view class="slide-seg">
-            <view class="slide-thumb" style="transform: translateX({{cfgModeIdx * 100}}%);"></view>
-            <view
-              class="slide-opt {{cfgMode === 'word' ? 'active' : ''}}"
-              bindtap="setCfgMode"
-              data-val="word"
-              data-idx="0"
-            >极速 Alt+X</view>
-            <view
-              class="slide-opt {{cfgMode === 'win' ? 'active' : ''}}"
-              bindtap="setCfgMode"
-              data-val="win"
-              data-idx="1"
-            >通用 GBK</view>
-            <view
-              class="slide-opt {{cfgMode === 'ascii' ? 'active' : ''}}"
-              bindtap="setCfgMode"
-              data-val="ascii"
-              data-idx="2"
-            >纯英文</view>
+      <view class="card settings-device">
+        <view class="settings-device-head">
+          <view class="settings-device-icon"><view class="ico ico-hardware"></view></view>
+          <text class="settings-device-name">{{bleConnected ? bleName : 'AirKey 设备'}}</text>
+          <view class="settings-connection {{bleConnected ? (usbReady ? 'ready' : 'waiting') : ''}}">
+            <view class="settings-status-dot"></view>
+            <text>{{bleConnected ? statusText : '未连接'}}</text>
           </view>
         </view>
-
-        <view class="field">
-          <text class="field-lbl">无线发射功率</text>
-          <view class="slide-seg">
-            <view class="slide-thumb" style="transform: translateX({{cfgTx * 100}}%);"></view>
-            <view class="slide-opt {{cfgTx === 0 ? 'active' : ''}}" bindtap="setCfgTx" data-val="0">2 dBm</view>
-            <view class="slide-opt {{cfgTx === 1 ? 'active' : ''}}" bindtap="setCfgTx" data-val="1">5 dBm</view>
-            <view class="slide-opt {{cfgTx === 2 ? 'active' : ''}}" bindtap="setCfgTx" data-val="2">11 dBm</view>
+        <view class="settings-stats">
+          <view class="settings-stat">
+            <text class="settings-stat-label">协商 MTU</text>
+            <text class="settings-stat-value num">{{bleConnected ? mtu + ' B' : '—'}}</text>
           </view>
-          <view class="field-hint">{{txHint}}</view>
-        </view>
-
-        <view class="field">
-          <text class="field-lbl">修改维护热点 Wi-Fi 密码</text>
-          <view class="pwd-box">
-            <input
-              class="pwd-inp"
-              password="{{!showPwd}}"
-              value="{{cfgPass}}"
-              placeholder="留空则保持不变（至少 8 位）"
-              bindinput="onPassInput"
-            />
-            <view class="eye-toggle" hover-class="eye-toggle-hover" bindtap="togglePwd">
-              <view class="eye-icon {{showPwd ? 'off' : ''}}"></view>
-            </view>
+          <view class="settings-stat">
+            <text class="settings-stat-label">GBK 字库</text>
+            <text class="settings-stat-value">{{gbkReady ? '可用' : '未提供'}}</text>
+          </view>
+          <view class="settings-stat">
+            <text class="settings-stat-label">发射功率</text>
+            <text class="settings-stat-value num">{{bleConnected ? (txLabels[deviceTx] || '—') : '—'}}</text>
           </view>
         </view>
-
-        <view class="btn-soft-full" style="margin-top: 18px;" bindtap="saveCfg">保存设置</view>
-        <view class="btn-soft-full" style="margin-top: 10px;" bindtap="testEnvironment">输入环境自检</view>
-        <view
-          class="hint-line {{sendFeedback.type ? 'hint-error' : ''}}"
-          wx:if="{{sendFeedback.source === 'test'}}"
-        >{{sendFeedback.text}}</view>
-      </view>
-
-      <view class="card">
-        <view class="card-hd">
-          <text class="card-title">设备与固件信息</text>
-          <text class="ver-pill num">{{fwVer}}</text>
-        </view>
-        <view class="info-row">
-          <text class="info-k">当前设备</text>
-          <text class="info-v">{{bleConnected ? bleName : '未连接'}}</text>
-        </view>
-        <view class="info-row">
-          <text class="info-k">设备序列号</text>
-          <text class="info-v num" selectable="{{true}}">{{serialNumber || '-'}}</text>
-        </view>
-        <view class="info-row">
-          <text class="info-k">协商 MTU</text>
-          <text class="info-v num">{{bleConnected ? mtu + ' B' : '-'}}</text>
-        </view>
-        <view class="info-row">
-          <text class="info-k">GBK 模式</text>
-          <text class="info-v">{{gbkReady ? '可用' : '当前版本未提供'}}</text>
-        </view>
-        <view class="field-hint">升级固件时，连接设备热点后访问 http://192.168.4.1。</view>
-      </view>
-
-      <!-- 我的绑定设备（1 微信可绑多台，单台仅归属 1 人 + 15 天冷却解绑） -->
-      <view class="card">
-        <view class="card-hd">
-          <text class="card-title">我的设备</text>
-          <view class="drawer-ops">
-            <text class="text-btn" bindtap="manualBindDevice">手动绑定</text>
-            <text class="text-btn" bindtap="scanBindDevice">扫码绑定</text>
+        <view class="settings-serial">
+          <text class="info-label">设备序列号</text>
+          <view class="info-value serial-info">
+            <text class="num" selectable="{{true}}">{{serialNumber || '—'}}</text>
+            <button
+              class="control mini-pill copy-btn"
+              wx:if="{{serialNumber}}"
+              bindtap="copySerialNumber"
+              hover-class="pressed"
+            >复制</button>
           </view>
-        </view>
-        <view class="bound-item" wx:for="{{boundDevices}}" wx:key="sn">
-          <view class="bound-main">
-            <text class="bound-sn num">{{item.sn}}</text>
-            <text class="bound-sub num">蓝牙尾号 {{item.bleSuffix}}</text>
-          </view>
-          <text
-            class="bound-act {{item.canUnbind ? 'danger' : 'muted'}}"
-            bindtap="onUnbindTap"
-            data-sn="{{item.sn}}"
-            data-can="{{item.canUnbind}}"
-          >{{item.canUnbind ? '解绑' : (item.unbindRemainDays + '天后可解绑')}}</text>
-        </view>
-        <view class="empty-tip compact" wx:if="{{boundDevices.length === 0}}">
-          扫码或输入序列号绑定设备
         </view>
       </view>
 
-      <!-- 微信官方流量主 Banner 广告预留位（未开通或后台关闭时零占位） -->
+      <view class="settings-grid">
+        <button
+          class="control settings-tile featured"
+          bindtap="openSettingsSheet"
+          data-kind="preferences"
+          hover-class="pressed"
+        >
+          <view class="settings-tile-head">
+            <view class="settings-tile-icon preferences"><view class="ico ico-adjustments"></view></view>
+            <view class="ico ico-chevron settings-tile-arrow"></view>
+          </view>
+          <text class="settings-tile-title">偏好设置</text>
+          <text class="settings-tile-summary num">{{modeOptions[cfgModeIdx].settingLabel}} · {{txLabels[cfgTx]}}</text>
+        </button>
+        <button
+          class="control settings-tile"
+          bindtap="openSettingsSheet"
+          data-kind="devices"
+          hover-class="pressed"
+        >
+          <view class="settings-tile-head">
+            <view class="settings-tile-icon devices"><view class="ico ico-device"></view></view>
+            <view class="ico ico-chevron settings-tile-arrow"></view>
+          </view>
+          <text class="settings-tile-title">我的设备</text>
+          <text class="settings-tile-summary num">已绑定 {{boundDevices.length}} 台</text>
+        </button>
+        <button class="control settings-tile" bindtap="testEnvironment" hover-class="pressed">
+          <view class="settings-tile-head">
+            <view class="settings-tile-icon test"><view class="ico ico-activity"></view></view>
+            <view class="ico ico-chevron settings-tile-arrow"></view>
+          </view>
+          <text class="settings-tile-title">环境自检</text>
+          <text class="settings-tile-summary">发送 abc123 测试</text>
+        </button>
+        <button
+          class="control settings-tile"
+          bindtap="openSettingsSheet"
+          data-kind="firmware"
+          hover-class="pressed"
+        >
+          <view class="settings-tile-head">
+            <view class="settings-tile-icon firmware"><view class="ico ico-firmware"></view></view>
+            <view class="ico ico-chevron settings-tile-arrow"></view>
+          </view>
+          <text class="settings-tile-title">固件与升级</text>
+          <text class="settings-tile-summary num">OTA · 192.168.4.1</text>
+        </button>
+      </view>
+      <template
+        wx:if="{{sendFeedback.source === 'test'}}"
+        is="notice"
+        data="{{message: sendFeedback.text, variant: sendFeedback.type ? 'error' : ''}}"
+      />
+
       <view class="ad-slot" wx:if="{{adBannerUnitId}}">
         <ad unit-id="{{adBannerUnitId}}" binderror="onBannerAdError"></ad>
       </view>
     </view>
   </view>
 
-  <!-- 底部悬浮毛玻璃胶囊导航栏（3 栏：输入 / 文件 / 设置） -->
   <view class="dock-wrap">
     <view class="glass-nav">
-      <view class="nav-slider" style="transform: translateX({{tab * 100}}%);"></view>
-      <view class="nav-tab {{tab === 0 ? 'active' : ''}}" bindtap="swTab" data-idx="0">
+      <view class="nav-slider" style="{{'transform: translateX(' + (tab * 100) + '%);'}}"></view>
+      <button class="control nav-tab {{tab === 0 ? 'active' : ''}}" bindtap="swTab" data-idx="0">
         <text class="nav-ico">✎</text>
-        <text class="nav-txt">输入</text>
-      </view>
-      <view class="nav-tab {{tab === 1 ? 'active' : ''}}" bindtap="swTab" data-idx="1">
+        <text class="nav-label">输入</text>
+      </button>
+      <button class="control nav-tab {{tab === 1 ? 'active' : ''}}" bindtap="swTab" data-idx="1">
         <text class="nav-ico">▤</text>
-        <text class="nav-txt">文件</text>
-      </view>
-      <view class="nav-tab {{tab === 2 ? 'active' : ''}}" bindtap="swTab" data-idx="2">
+        <text class="nav-label">文件</text>
+      </button>
+      <button class="control nav-tab {{tab === 2 ? 'active' : ''}}" bindtap="swTab" data-idx="2">
         <text class="nav-ico">⚙</text>
-        <text class="nav-txt">设置</text>
-      </view>
+        <text class="nav-label">设置</text>
+      </button>
     </view>
   </view>
 
-  <!-- 底部蓝牙连接抽屉 -->
-  <view class="drawer-mask {{showBleSheet ? 'open' : ''}}" catchtap="closeBleSheet"></view>
-  <view class="ble-drawer {{showBleSheet ? 'open' : ''}}" catchtap="noop">
-    <view class="drawer-hd">
-      <text class="drawer-title">蓝牙设备</text>
-      <view class="drawer-ops" wx:if="{{!pairingName}}">
-        <text class="text-btn" bindtap="toggleShowAll">{{showAllBle ? '仅看 AirKey' : '显示全部'}}</text>
-        <text class="text-btn" bindtap="startBleScan">重新扫描</text>
+  <view class="sheet-mask" catchtap="closeParamSheet" catchtouchmove="noop" wx:if="{{paramSheet}}"></view>
+  <view class="sheet-mask" catchtap="closeBleSheet" catchtouchmove="noop" wx:elif="{{showBleSheet}}"></view>
+  <view class="sheet-mask" catchtap="closeBindSheet" catchtouchmove="noop" wx:elif="{{showBindSheet}}"></view>
+  <view class="sheet-mask" catchtap="closeSettingsSheet" catchtouchmove="noop" wx:elif="{{settingsSheet}}"></view>
+
+  <view class="sheet" wx:if="{{paramSheet}}">
+    <view class="sheet-handle"></view>
+    <view class="sheet-header">
+      <text class="sheet-title">{{paramSheet === 'mode' ? '选择输入模式' : '选择录入速度'}}</text>
+      <button class="control text-btn muted" bindtap="closeParamSheet">取消</button>
+    </view>
+    <view class="option-list" wx:if="{{paramSheet === 'mode'}}">
+      <button
+        class="control option-row {{mode === item.value ? 'active' : ''}}"
+        wx:for="{{modeOptions}}"
+        wx:key="value"
+        bindtap="selectMode"
+        data-val="{{item.value}}"
+        hover-class="pressed"
+      >
+        <view class="option-meta">
+          <text class="option-name">{{item.name}}</text>
+          <text class="option-desc">{{item.description}}</text>
+        </view>
+        <view class="ico ico-check"></view>
+      </button>
+    </view>
+    <view class="option-list" wx:else>
+      <button
+        class="control option-row {{speed === index ? 'active' : ''}}"
+        wx:for="{{speedOptions}}"
+        wx:key="name"
+        bindtap="selectSpeed"
+        data-val="{{index}}"
+        hover-class="pressed"
+      >
+        <view class="option-meta">
+          <text class="option-name">{{item.name}}</text>
+          <text class="option-desc">{{item.description}}</text>
+        </view>
+        <view class="ico ico-check"></view>
+      </button>
+    </view>
+  </view>
+
+  <view class="sheet settings-sheet" wx:if="{{settingsSheet && !showBleSheet && !showBindSheet}}">
+    <view class="sheet-handle"></view>
+    <view class="sheet-header">
+      <text class="sheet-title">{{settingsTitles[settingsSheet]}}</text>
+      <view class="inline-actions" wx:if="{{settingsSheet === 'devices'}}">
+        <button
+          class="control text-btn muted"
+          aria-label="手动输入设备序列号"
+          bindtap="manualBindDevice"
+          hover-class="pressed"
+        >手动输入</button>
+        <button class="control text-btn" bindtap="scanBindDevice" hover-class="pressed">扫码绑定</button>
+      </view>
+      <button class="control text-btn muted" bindtap="closeSettingsSheet" wx:else>关闭</button>
+    </view>
+
+    <block wx:if="{{settingsSheet === 'preferences'}}">
+      <view class="setting-field">
+        <text class="field-label">默认输入模式</text>
+        <view class="segments">
+          <view class="segment-thumb" style="{{'transform: translateX(' + (cfgModeIdx * 100) + '%);'}}"></view>
+          <button
+            wx:for="{{modeOptions}}"
+            wx:key="value"
+            class="control segment {{cfgMode === item.value ? 'active' : ''}}"
+            bindtap="setCfgMode"
+            data-val="{{item.value}}"
+            data-idx="{{index}}"
+          >{{item.settingLabel}}</button>
+        </view>
+      </view>
+
+      <view class="setting-field">
+        <text class="field-label">无线发射功率</text>
+        <view class="segments">
+          <view class="segment-thumb" style="{{'transform: translateX(' + (cfgTx * 100) + '%);'}}"></view>
+          <button
+            wx:for="{{txLabels}}"
+            wx:key="*this"
+            class="control segment {{cfgTx === index ? 'active' : ''}}"
+            bindtap="setCfgTx"
+            data-val="{{index}}"
+          >{{item}}</button>
+        </view>
+        <text class="field-hint">{{txHint}}</text>
+      </view>
+
+      <view class="setting-field">
+        <text class="field-label">维护热点 Wi-Fi 密码</text>
+        <view class="password-field">
+          <input
+            class="password-input"
+            password="{{!showPwd}}"
+            value="{{cfgPass}}"
+            placeholder="留空则保持不变（至少 8 位）"
+            placeholder-class="editor-placeholder"
+            bindinput="onPassInput"
+          />
+          <button
+            class="control eye-btn"
+            aria-label="{{showPwd ? '隐藏密码' : '显示密码'}}"
+            bindtap="togglePwd"
+            hover-class="pressed"
+          >
+            <view class="ico {{showPwd ? 'ico-eye-off' : 'ico-eye'}}"></view>
+          </button>
+        </view>
+      </view>
+      <button class="control btn-primary settings-save" bindtap="saveCfg" hover-class="pressed">保存设置</button>
+    </block>
+
+    <block wx:elif="{{settingsSheet === 'devices'}}">
+      <view class="bound-row" wx:for="{{boundDevices}}" wx:key="sn">
+        <view class="bound-info">
+          <view class="bound-title">
+            <text class="bound-sn num">{{item.sn}}</text>
+            <text class="status-tag bound" wx:if="{{bleConnected && serialNumber === item.sn}}">已连接</text>
+          </view>
+          <text class="bound-sub">蓝牙尾号 {{item.bleSuffix}}</text>
+        </view>
+        <button
+          wx:if="{{item.canUnbind}}"
+          class="control text-btn danger"
+          bindtap="onUnbindTap"
+          data-sn="{{item.sn}}"
+          data-can="{{item.canUnbind}}"
+        >解绑</button>
+        <text wx:else class="unbind-wait">{{item.unbindRemainDays}} 天后可解绑</text>
+      </view>
+      <view class="empty-tip compact" wx:if="{{!boundDevices.length}}">暂无绑定设备</view>
+    </block>
+
+    <block wx:elif="{{settingsSheet === 'test'}}">
+      <template
+        is="notice"
+        data="{{message: '在电脑上打开空白文档，将光标放入文档并切到英文输入。测试将输入 abc123。', variant: ''}}"
+      />
+      <button class="control btn-primary" bindtap="sendEnvironmentTest" hover-class="pressed">发送测试</button>
+    </block>
+
+    <block wx:else>
+      <view class="info-row">
+        <text class="info-label">当前连接</text>
+        <text class="info-value">{{bleConnected ? bleName : '未连接'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">设备序列号</text>
+        <view class="info-value serial-info">
+          <text class="num" selectable="{{true}}">{{serialNumber || '—'}}</text>
+          <button
+            class="control mini-pill copy-btn"
+            wx:if="{{serialNumber}}"
+            bindtap="copySerialNumber"
+            hover-class="pressed"
+          >复制</button>
+        </view>
+      </view>
+      <view class="info-row">
+        <text class="info-label">协商 MTU</text>
+        <text class="info-value num">{{bleConnected ? mtu + ' B' : '—'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">GBK 字库</text>
+        <text class="info-value">{{gbkReady ? '可用' : '当前版本未提供'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">固件版本</text>
+        <text class="info-value num">{{bleConnected && fwVer !== '-' ? fwVer : '—'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">升级Wi-Fi</text>
+        <view class="hotspot-control info-value">
+          <text wx:if="{{!bleConnected}}">请先连接蓝牙</text>
+          <text wx:elif="{{hotspotState === 'unknown'}}">正在读取状态…</text>
+          <text wx:elif="{{hotspotState === 'unsupported'}}">当前固件不支持开关</text>
+          <button
+            wx:else
+            class="control hotspot-switch {{hotspotState === 'on' ? 'on' : ''}}"
+            aria-role="switch"
+            aria-label="升级Wi-Fi"
+            aria-checked="{{hotspotState === 'on'}}"
+            disabled="{{hotspotPending}}"
+            bindtap="toggleHotspot"
+            hover-class="pressed"
+          >
+            <view class="hotspot-switch-track">
+              <text>{{hotspotState === 'on' ? 'On' : 'Off'}}</text>
+              <view class="hotspot-switch-thumb"></view>
+            </view>
+          </button>
+        </view>
+      </view>
+      <template wx:if="{{hotspotError}}" is="notice" data="{{message: hotspotError, variant: 'error'}}"/>
+      <view class="ota-box">
+        <text wx:if="{{hotspotState === 'unsupported'}}">旧版固件可在设备空闲时双击 BOOT 键开启热点。</text>
+        <text wx:else>热点开启 10 分钟后自动关闭。</text>
+        <text>连接设备维护热点，在浏览器访问 </text>
+        <text class="ota-address num" selectable="{{true}}">http://192.168.4.1</text>
+        <text>，上传已签名的固件包。</text>
+      </view>
+    </block>
+  </view>
+
+  <view class="sheet bind-sheet" wx:if="{{showBindSheet && !showBleSheet}}">
+    <view class="sheet-handle"></view>
+    <view class="sheet-header">
+      <text class="sheet-title">手动绑定设备</text>
+      <button class="control text-btn muted" bindtap="closeBindSheet">取消</button>
+    </view>
+    <input
+      class="bind-input {{bindError ? 'invalid' : ''}}"
+      aria-label="设备序列号"
+      value="{{bindSn}}"
+      placeholder="机身上的 16–18 位序列号"
+      placeholder-class="editor-placeholder"
+      cursor-spacing="68"
+      confirm-type="done"
+      confirm-hold="{{true}}"
+      bindinput="onBindSnInput"
+      bindconfirm="submitManualBind"
+    />
+    <template wx:if="{{bindError}}" is="notice" data="{{message: bindError, variant: 'error'}}"/>
+    <button class="control btn-primary" bindtap="submitManualBind" hover-class="pressed">绑定</button>
+  </view>
+
+  <view class="sheet" wx:if="{{showBleSheet}}">
+    <view class="sheet-handle"></view>
+    <view class="sheet-header">
+      <text class="sheet-title">蓝牙设备</text>
+      <view class="inline-actions" wx:if="{{!pairingName}}">
+        <button class="control text-btn muted" bindtap="toggleShowAll">{{showAllBle ? '仅看 AirKey' : '显示全部'}}</button>
+        <button class="control text-btn" bindtap="startBleScan">重新扫描</button>
       </view>
     </view>
 
-    <view class="ble-connected-bar" wx:if="{{bleConnected}}">
-      <text class="ble-conn-txt">已连接：{{bleName}}</text>
-      <text class="ble-disc-btn" bindtap="disconnectBle">断开</text>
+    <view class="connected-banner" wx:if="{{bleConnected}}">
+      <text>已连接：{{bleName}}</text>
+      <button class="control text-btn danger" bindtap="disconnectBle">断开</button>
     </view>
 
-    <view wx:if="{{pairingName}}">
-      <view class="ble-item-name">{{pairingName}}</view>
-      <view class="ble-pairing-hint" wx:if="{{pairingSeconds}}">
-        <view class="ble-pairing-action">请在 {{pairingSeconds}} 秒内短按并松开 BOOT 键</view>
-        <view>设备正在闪紫灯</view>
-      </view>
-      <view class="ble-pairing-hint" wx:else>{{pairingStatus}}</view>
-      <text class="text-btn" bindtap="closeBleSheet">取消连接</text>
+    <view class="pairing-card" wx:if="{{pairingName}}">
+      <view class="pairing-symbol {{pairingSeconds ? 'pulsing' : ''}}"><view class="ico ico-power"></view></view>
+      <text class="pairing-title">{{pairingName}}</text>
+      <block wx:if="{{pairingSeconds}}">
+        <text class="pairing-step">请在 {{pairingSeconds}} 秒内短按并松开 BOOT 键</text>
+        <text class="pairing-detail">设备正在闪紫灯</text>
+      </block>
+      <text class="pairing-detail" wx:else>{{pairingStatus}}</text>
+      <button class="control btn-soft" bindtap="closeBleSheet" hover-class="pressed">取消连接</button>
     </view>
     <block wx:else>
-      <view class="ble-pairing-hint hint-error" wx:if="{{bleError}}">{{bleError}}</view>
-      <scroll-view class="ble-list" scroll-y="true">
-        <view
-          class="ble-item"
+      <template wx:if="{{bleError}}" is="notice" data="{{message: bleError, variant: 'error'}}"/>
+      <scroll-view class="ble-list {{bleDevices.length > 4 ? 'scrolling' : ''}}" scroll-y="{{true}}">
+        <button
+          class="control ble-item"
           wx:for="{{bleDevices}}"
           wx:key="deviceId"
           bindtap="connectBleDevice"
           data-id="{{item.deviceId}}"
           data-name="{{item.name}}"
+          hover-class="pressed"
         >
-          <view class="ble-item-main">
+          <view class="ble-info">
             <view class="ble-name-row">
-              <text class="ble-item-name">{{item.name}}</text>
-              <text class="ble-tag {{item.bound ? 'bound' : ''}}">{{item.bound ? '已绑定' : '未绑定'}}</text>
+              <text class="ble-name">{{item.name}}</text>
+              <text class="status-tag {{item.bound ? 'bound' : ''}}">{{item.bound ? '已绑定' : '未绑定'}}</text>
             </view>
-            <text class="ble-item-id">{{item.deviceId}}</text>
+            <text class="ble-id">{{item.deviceId}}</text>
           </view>
-          <text class="ble-rssi num">{{item.rssi}} dBm</text>
-        </view>
-        <view class="empty-tip" wx:if="{{bleDevices.length === 0 && !bleError}}">
+          <view class="rssi num">
+            <view class="signal-bars">
+              <view class="signal-bar lit"></view>
+              <view class="signal-bar {{item.rssi >= -85 ? 'lit' : ''}}"></view>
+              <view class="signal-bar {{item.rssi >= -72 ? 'lit' : ''}}"></view>
+              <view class="signal-bar {{item.rssi >= -60 ? 'lit' : ''}}"></view>
+            </view>
+            <text>{{item.rssi}} dBm</text>
+          </view>
+        </button>
+        <view class="empty-tip" wx:if="{{!bleDevices.length && !bleError}}">
           {{scanning ? '正在搜索设备…' : '未找到设备，请确认设备已通电、手机蓝牙已开启'}}
         </view>
       </scroll-view>
